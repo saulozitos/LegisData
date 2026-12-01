@@ -2804,3 +2804,71 @@ def test_processo_com_cpf_no_texto_livre_perde_o_cpf_antes_de_ir_ao_banco():
         1,
     )
     assert linhas[0]["movimento"] == "Intimação de" and linhas[0]["orgao"] == "Vara"
+
+
+def _folha_cheia_da_camara(conn, ano, mes, valor, deputados):
+    """`deputados` linhas de folha do portal da Câmara no mês, como as que a carga de remuneração grava."""
+    for i in range(deputados):
+        pid = conn.execute(
+            text("INSERT INTO core.pessoa (nome_exibicao) VALUES (:n) RETURNING id"), {"n": f"Deputado {ano}{mes}{i}"}
+        ).scalar()
+        conn.execute(
+            text(
+                "INSERT INTO fin.remuneracao (pessoa_id, ano, mes, salario_bruto, fonte_id) VALUES "
+                "(:p, :a, :m, :v, (SELECT id FROM etl.fonte WHERE codigo = 'CAMARA_PORTAL'))"
+            ),
+            {"p": pid, "a": ano, "m": mes, "v": valor},
+        )
+
+
+def _senador(conn, nome, inicio, fim):
+    pid = conn.execute(text("INSERT INTO core.pessoa (nome_exibicao) VALUES (:n) RETURNING id"), {"n": nome}).scalar()
+    conn.execute(
+        text(
+            "INSERT INTO core.mandato (pessoa_id, cargo_id, circunscricao_id, inicio, fim) VALUES (:p, "
+            "(SELECT id FROM ref.cargo WHERE codigo = 'SENADOR'), (SELECT id FROM ref.circunscricao WHERE tipo = 'BR'), "
+            ":i, :f)"
+        ),
+        {"p": pid, "i": inicio, "f": fim},
+    )
+    return pid
+
+
+def test_subsidio_dos_senadores_vem_do_valor_pago_em_folha_cheia_e_marca_a_fonte_legal(pg_engine, banco):
+    with pg_engine.begin() as conn:
+        _folha_cheia_da_camara(conn, 2024, 3, Decimal("44008.52"), fin.MINIMO_DE_FOLHAS_POR_MES)
+        _folha_cheia_da_camara(conn, 2024, 4, Decimal("44008.52"), fin.MINIMO_DE_FOLHAS_POR_MES)
+        # mês com poucas folhas não serve de referência: o mode de 3 linhas poderia ser um valor parcial
+        _folha_cheia_da_camara(conn, 2024, 5, Decimal("1000.00"), 3)
+        cheio = _senador(conn, "Senador Cheio", "2023-02-01", "2031-01-31")
+        posse_no_meio = _senador(conn, "Senador Tardio", "2024-03-16", "2031-01-31")
+        antes_de_tudo = _senador(conn, "Senador Antigo", "2011-02-01", "2018-12-31")
+        entrou = fin.subsidio_dos_senadores(conn)
+    assert entrou == 4  # cheio: mar e abr; tardio: mar (proporcional) e abr
+    with pg_engine.connect() as conn:
+        linhas = {
+            (pid, ano, mes): (valor, fonte)
+            for pid, ano, mes, valor, fonte in conn.execute(
+                text(
+                    "SELECT r.pessoa_id, r.ano, r.mes, r.salario_bruto, f.codigo FROM fin.remuneracao r "
+                    "JOIN etl.fonte f ON f.id = r.fonte_id WHERE f.codigo = 'LEGISLACAO'"
+                )
+            )
+        }
+    assert linhas[(cheio, 2024, 3)] == (Decimal("44008.52"), "LEGISLACAO")
+    assert linhas[(cheio, 2024, 4)][0] == Decimal("44008.52")
+    # posse em 16/03: 16 dos 31 dias do mês
+    assert linhas[(posse_no_meio, 2024, 3)][0] == Decimal("22714.07")
+    assert linhas[(posse_no_meio, 2024, 4)][0] == Decimal("44008.52")
+    assert not any(chave[0] == antes_de_tudo for chave in linhas)  # mandato anterior à janela da folha
+    assert not any(chave[2] == 5 for chave in linhas)  # sem folha de referência
+
+
+def test_subsidio_dos_senadores_e_idempotente_e_nao_conta_para_a_protecao_contra_encolhimento(pg_engine, banco):
+    with pg_engine.begin() as conn:
+        _folha_cheia_da_camara(conn, 2024, 3, Decimal("44008.52"), fin.MINIMO_DE_FOLHAS_POR_MES)
+        _senador(conn, "Senador Cheio", "2023-02-01", "2031-01-31")
+        assert fin.subsidio_dos_senadores(conn) == 1
+        assert fin.subsidio_dos_senadores(conn) == 0  # ON CONFLICT: rodar de novo não duplica
+        folhas = conn.execute(text(fin._SQL_CONTAGEM["fin.remuneracao"])).scalar()
+    assert folhas == fin.MINIMO_DE_FOLHAS_POR_MES  # só a folha da Câmara conta; a linha do senador fica de fora

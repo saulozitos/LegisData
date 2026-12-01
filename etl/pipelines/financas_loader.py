@@ -2,7 +2,7 @@
 Carga do schema `fin` (finanças e fiscalização) a partir dos arquivos oficiais já extraídos em `etl/data/processed`.
 
 Seis cargas independentes, todas idempotentes e ligadas a `core.pessoa` pelo `ResolvedorDePessoas`:
-- CEAP (`despesas_ceap_2019_2026.json`): total por pessoa, ano e tipo; maiores fornecedores e quantidade de notas;
+- CEAP (`despesas_ceap_2009_2026.json`): total por pessoa, ano e tipo; maiores fornecedores e quantidade de notas;
 - emendas (`emendas_parlamentares_2019_2026.json`): uma linha por emenda/localidade/função, atualizada pela chave
   natural (o `uid` público não muda entre cargas); o que saiu da fonte sai da tabela;
 - remuneração (`remuneracao_parlamentares.json`), patrimônio, doações de campanha, situação de registro do TSE e processos judiciais (DataJud).
@@ -89,7 +89,9 @@ VARIAVEL_ACEITAR_ENCOLHIMENTO = "LEGISDATA_ACEITAR_ENCOLHIMENTO"
 _SQL_CONTAGEM = {
     "fin.despesa_cota": "SELECT count(*) FROM fin.despesa_cota",
     "fin.emenda": "SELECT count(*) FROM fin.emenda",
-    "fin.remuneracao": "SELECT count(*) FROM fin.remuneracao",
+    "fin.remuneracao": (
+        "SELECT count(*) FROM fin.remuneracao r JOIN etl.fonte f ON f.id = r.fonte_id WHERE f.codigo <> 'LEGISLACAO'"
+    ),
     "fin.declaracao_patrimonio": "SELECT count(*) FROM fin.declaracao_patrimonio",
     "fin.doacao_campanha": "SELECT count(*) FROM fin.doacao_campanha",
     "fin.certidao": "SELECT count(*) FROM fin.certidao",
@@ -510,7 +512,59 @@ def linhas_da_remuneracao(
     return list(unicas.values()), contagem
 
 
+# O subsídio de deputado e de senador é o mesmo e vem do mesmo decreto legislativo. O Senado não publica a folha em formato
+# aberto; por isso o valor de cada mês é o que a folha da Câmara pagou em folha cheia (o mais comum entre os deputados do
+# mês) e a linha do senador é marcada com a fonte LEGISLACAO, nunca com a do portal da Câmara. Mês de posse ou de saída no
+# meio do mês vale proporcional aos dias em exercício, como na folha da Câmara.
+MINIMO_DE_FOLHAS_POR_MES = 20
+PRIMEIRO_ANO_DA_REMUNERACAO = 2019
+_SQL_SUBSIDIO_DOS_SENADORES = text(
+    """
+    INSERT INTO fin.remuneracao (pessoa_id, ano, mes, salario_bruto, fonte_id)
+    WITH subsidio AS (
+        SELECT r.ano, r.mes, mode() WITHIN GROUP (ORDER BY r.salario_bruto) AS valor
+        FROM fin.remuneracao r JOIN etl.fonte f ON f.id = r.fonte_id
+        WHERE f.codigo = 'CAMARA_PORTAL'
+        GROUP BY r.ano, r.mes HAVING count(*) >= :minimo
+    ), meses AS (
+        SELECT m.pessoa_id, m.inicio, m.fim, CAST(g AS date) AS inicio_mes,
+               CAST(g + interval '1 month' - interval '1 day' AS date) AS fim_mes
+        FROM core.mandato m
+        JOIN ref.cargo c ON c.id = m.cargo_id
+        CROSS JOIN LATERAL generate_series(
+            date_trunc('month', CAST(greatest(m.inicio, make_date(:primeiro_ano, 1, 1)) AS timestamp)),
+            date_trunc('month', CAST(least(coalesce(m.fim, current_date), current_date) AS timestamp)),
+            interval '1 month') g
+        WHERE c.codigo = 'SENADOR' AND m.condicao <> 'NOMEADO'
+    )
+    SELECT me.pessoa_id, CAST(extract(year FROM me.inicio_mes) AS int), CAST(extract(month FROM me.inicio_mes) AS int),
+           round(s.valor * (least(me.fim_mes, coalesce(me.fim, me.fim_mes)) - greatest(me.inicio_mes, me.inicio) + 1)
+                 / (me.fim_mes - me.inicio_mes + 1), 2),
+           (SELECT id FROM etl.fonte WHERE codigo = 'LEGISLACAO')
+    FROM meses me JOIN subsidio s ON s.ano = extract(year FROM me.inicio_mes) AND s.mes = extract(month FROM me.inicio_mes)
+    WHERE least(me.fim_mes, coalesce(me.fim, me.fim_mes)) >= greatest(me.inicio_mes, me.inicio)
+    ON CONFLICT (pessoa_id, ano, mes) DO NOTHING
+    """
+)
+
+
+def subsidio_dos_senadores(conn: Connection) -> int:
+    """Grava, para cada mês de mandato de senador, o subsídio fixado em lei. Devolve quantas linhas entraram."""
+    resultado = conn.execute(
+        _SQL_SUBSIDIO_DOS_SENADORES,
+        {"minimo": MINIMO_DE_FOLHAS_POR_MES, "primeiro_ano": PRIMEIRO_ANO_DA_REMUNERACAO},
+    )
+    return int(resultado.rowcount or 0)
+
+
 def carregar_remuneracao(conn: Connection, processed_dir: Path) -> Dict[str, int]:
+    resultado = _carga_simples_da_remuneracao(conn, processed_dir)
+    if resultado.get("meses"):  # só refaz as linhas dos senadores quando a folha da Câmara foi de fato trocada
+        resultado["meses_de_senadores"] = subsidio_dos_senadores(conn)
+    return resultado
+
+
+def _carga_simples_da_remuneracao(conn: Connection, processed_dir: Path) -> Dict[str, int]:
     return _carga_simples(
         conn,
         processed_dir,

@@ -11,6 +11,8 @@ import { useApi } from "@/hooks/useApi";
 import { safeExternalUrl } from "@/lib/safeUrl";
 import { fmtNum } from "@/lib/format";
 import { ErrorState } from "@/components/StateViews";
+import FiltroDoMandato from "@/components/FiltroDoMandato";
+import { chaveDoMandato, periodoDoMandato, useMandatoGlobal } from "@/lib/mandatoGlobal";
 import PartyLink from "@/components/PartyLink";
 import PropositionVoteModal from "./propositions/PropositionVoteModal";
 import CoauthorshipNetworkGraph from "./legislative/CoauthorshipNetworkGraph";
@@ -77,6 +79,11 @@ export default function PropositionsExplorerPanel({
   onSelectParty,
   initialSearch,
 }: PropositionsExplorerPanelProps = {}) {
+  // O mandato escolhido na linha do tempo recorta ranking e proposições pelo ano de apresentação
+  const mandato = useMandatoGlobal();
+  const anos = periodoDoMandato(mandato);
+  const chaveMandato = chaveDoMandato(mandato);
+
   // 0. Seletor de Visão (Visão Integrada, Ranking IALP, Grafo de Redes, Mural de Votações)
   const [viewTab, setViewTab] = useState<"INTEGRADA" | "RANKING" | "NETWORK" | "PROPOSITIONS">(
     initialSearch ? "PROPOSITIONS" : "INTEGRADA"
@@ -103,7 +110,7 @@ export default function PropositionsExplorerPanel({
   const debouncedSearch = useDebounce(searchTerm, 350);
 
   // A página volta para 1 sempre que um filtro muda, sem disparar uma segunda requisição com a página antiga.
-  const filtersKey = JSON.stringify([debouncedSearch, selectedSetor, selectedParty, selectedTipo, selectedStatus, apenasVotadas]);
+  const filtersKey = JSON.stringify([debouncedSearch, selectedSetor, selectedParty, selectedTipo, selectedStatus, apenasVotadas, chaveMandato]);
   const [pageState, setPageState] = useState<{ key: string; page: number }>({ key: filtersKey, page: 1 });
   const currentPage = pageState.key === filtersKey ? pageState.page : 1;
   const setCurrentPage = (next: number | ((prev: number) => number)) =>
@@ -117,20 +124,21 @@ export default function PropositionsExplorerPanel({
   const partyOptions = ["Todos", ...(partiesCatalog.data ?? []).map((p) => p.sigla)];
 
   // Ranking de Autores (Top 20) com filtros de Partido, Setor e Critério (IPLE vs Volume)
-  const rankingQuery = useApi(`authors-ranking:${rankingParty}:${rankingSector}:${rankingCriterio}`, (signal) =>
+  const rankingQuery = useApi(`authors-ranking:${rankingParty}:${rankingSector}:${rankingCriterio}:${chaveMandato}`, (signal) =>
     getAuthorsProductivityRanking(
       20,
       rankingParty !== "Todos" ? rankingParty : undefined,
       rankingSector !== "Todos" ? rankingSector : undefined,
       rankingCriterio,
-      signal
+      signal,
+      anos
     )
   );
   const ranking = rankingQuery.data ?? [];
   const isLoadingRanking = rankingQuery.loading;
 
   // Proposições com filtros e paginação (mantém a página anterior visível enquanto carrega a nova)
-  const propsQuery = useApi(`explorer:${filtersKey}:${currentPage}`, (signal) =>
+  const propsQuery = useApi(`explorer:${filtersKey}:${currentPage}:${chaveMandato}`, (signal) =>
     getLegislativeExplorer(
       {
         search: debouncedSearch || undefined,
@@ -141,6 +149,7 @@ export default function PropositionsExplorerPanel({
         apenas_votadas: apenasVotadas,
         page: currentPage,
         limit: 15,
+        ...anos,
       },
       signal
     )
@@ -153,6 +162,7 @@ export default function PropositionsExplorerPanel({
 
   return (
     <div className="space-y-10 animate-in fade-in duration-500">
+      <FiltroDoMandato nota="Ranking e proposições cobrem só o que foi apresentado nesse período; a rede de coautoria mostra toda a base." />
       {/* CABEÇALHO DO PAINEL */}
       <div className="bg-gradient-to-r from-slate-900 via-indigo-950/40 to-slate-900 border border-indigo-500/20 rounded-3xl p-6 sm:p-8 backdrop-blur-xl relative overflow-hidden shadow-2xl">
         <div className="absolute top-0 right-0 w-96 h-96 bg-indigo-500/10 rounded-full blur-3xl pointer-events-none" />

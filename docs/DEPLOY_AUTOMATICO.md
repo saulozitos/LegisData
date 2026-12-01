@@ -86,7 +86,7 @@ ambiente 600; o `Settings` do backend monta a URL e codifica a senha). O que ele
 1. Baixa a CEAP da Câmara e do Senado e as emendas do Portal da Transparência e regrava os arquivos de
    `etl/data/processed`. A CEAP de cada ano **já fechado** (depois de 1º de abril do ano seguinte) vem do cache em
    `etl/data/raw/ceap_por_ano` (fora do git) e não é baixada de novo até o cache vencer (90 dias); só o ano corrente, e o
-   anterior até março, vão à rede. A primeira execução baixa todos os anos desde 2019, com 10 s de pausa entre os
+   anterior até março, vão à rede. A primeira execução baixa todos os anos desde 2009, com 10 s de pausa entre os
    downloads da Câmara (ela responde 429 a CSVs anuais seguidos), e leva alguns minutos; as seguintes são leves. O cache
    não guarda CPF: a extração só mantém o CNPJ de 14 dígitos dos fornecedores e tira o CPF embutido dos nomes.
 2. Cada fonte é independente. Um ano que falha ganha uma segunda tentativa depois de 90 s; um ano que volta vazio é falha
@@ -173,7 +173,7 @@ arquivo, não há `.git/config` a esconder e a montagem é omitida. O arquivo de
 de uma hora são apagados.
 
 O deploy continua descartando as saídas locais de `etl/data/processed` antes do merge; a atualização diária as gera de novo.
-O nome `despesas_ceap_2019_2026.json` é histórico: a partir de 2027 o arquivo também terá dados de 2027.
+O nome `despesas_ceap_2009_2026.json` é histórico: a partir de 2027 o arquivo também terá dados de 2027.
 
 **Instalação** (uma vez, pelo usuário do servidor, junto do deploy): rodar de novo o `instalar.sh` do commit atual, que
 agora também instala o script e as units `legisdata-financas.service/.timer` e liga o timer. O instalador confere o
@@ -203,13 +203,34 @@ falha não impede a outra. Para rodar na hora: `systemctl --user start legisdata
 Um terceiro timer do usuário roda todo dia às 06:23 UTC (03:23 em Brasília, depois das finanças; horário não redondo) o script
 `~/.legisdata-deploy/atualizar_cadastro.sh`, com o mesmo contêiner restrito das finanças (checkout somente leitura, só
 `etl/data` gravável, sem capacidades, `.env` escondido, lock compartilhado com o deploy). Ele executa
-`python -m etl.run_etl --fonte politicos --fonte camara-historico --fonte camara-bulk --fonte votacoes --fonte filiacoes --fonte proposicoes`:
+`python -m etl.run_etl --fonte politicos --fonte camara-historico --fonte camara-bulk --fonte votacoes --fonte filiacoes --fonte proposicoes --fonte agenda --fonte licitacoes --fonte receitas`:
 baixa o que mudou na Câmara e no Senado (os extratores incrementais partem do ano do corte em `etl.corte`) e roda a carga
 direta (`docs/ETL_SIMPLES.md`), que é idempotente. Sem `CPF_HMAC_KEY` no servidor a etapa de CPF é pulada e o
 `cpf_identificadores.json` do git é preservado. Rejeições da fonte (ano 0, data anterior a 1995) continuam com motivo em `etl.rejeito`
 e deixam a verificação `camara_bulk_cobertura` em alerta, sem falhar a carga. O deploy mantém a cópia do script igual à do commit
 implantado; as units entram pelo `instalar.sh` (rode de novo depois de um deploy que mude as units). Acompanhe com
 `journalctl --user -u legisdata-cadastro.service -f`; para pausar: `systemctl --user stop legisdata-cadastro.timer`.
+
+**Fontes que o cadastro passou a rodar todo dia.** Cada uma extrai e grava na mesma etapa e é o retrato de hoje:
+
+- `agenda`: sessões e pauta do Plenário da Câmara e do Senado, de 35 dias antes a 35 dias depois (`leg.sessao_plenario`,
+  `leg.item_pauta_plenario`). Uma Casa que falha ou volta sem sessão não apaga a outra nem a anterior;
+- `licitacoes`: licitações da Câmara e do Senado com propostas abertas no PNCP (`leg.licitacao`); o PNCP responde sem conteúdo quando
+  não há nenhuma, e isso esvazia a lista da Casa (só a Casa que FALHOU fica como estava);
+- `receitas`: receitas realizadas da União por mês e origem desde 2019 (`eco.receita_federal_mensal`), do Portal da Transparência
+  (SIAFI), que alimenta o Impostômetro. Ano que falha fica como estava;
+- `fotos`: foto normalizada (400x500, WebP) de cada parlamentar (`core.foto_normalizada`), servida em `/api/v1/fotos/{camara|senado}/{id}` com cache de 1 dia. A primeira execução baixa cerca de 2.300 fotos a 1 por segundo (cerca de 40 minutos); depois só entra a foto nova ou com mais de 30 dias. A tela volta à foto oficial se a API não tiver a imagem;
+- `resultados` (`--fonte resultados`, fora do timer diário: o TSE só muda a cada eleição): situação e votos das candidaturas a deputado
+  federal, senador e governador (`core.resultado_eleitoral`). Baixa cerca de 600 MB por eleição na primeira vez.
+
+A extração do Senado também busca, para cada um dos 541 senadores, a lista de autorias dele (`/senador/{codigo}/autorias`): sem isso só
+uma amostra por ano das matérias tinha autor. Isso soma cerca de 540 chamadas por dia e leva alguns minutos; `proposicoes_senado.json`
+fica com dezenas de milhares de matérias (30 MB), por isso a cópia do git é a pequena e o job do servidor regenera a completa.
+
+**Primeira execução depois do deploy (CEAP).** A cota dos deputados passou a incluir as passagens aéreas SIGEPA, que o CSV da Câmara
+não traz desde 2023 e só a API de Dados Abertos publica, e a janela da cota passou a começar em 2009. A versão do cache por ano mudou,
+então a primeira execução refaz todos os anos: dezenas de milhares de chamadas à API da Câmara para as passagens: de 15 a 20 minutos por ano de 2019 em diante (cerca de duas horas no total). A Câmara responde 429 a pedidos simultâneos ao mesmo host, então não rode a cota e as fotos ao mesmo tempo. Depois disso, só
+o ano corrente e o anterior vão à rede.
 
 **Histórico de votações antes de 2019 (Basômetro).** A janela padrão das votações começa em 2003, quando a Câmara passa a publicar a
 orientação das bancadas (`votacoesOrientacoes`); o Senado só publica a orientação do Governo a partir de 2019, então o Basômetro de

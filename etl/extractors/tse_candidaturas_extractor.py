@@ -27,7 +27,7 @@ from etl.utils.provenance import mark_official
 
 logger = logging.getLogger("TSECandidaturasExtractor")
 
-ANOS_PADRAO = (2002, 2006, 2010, 2014, 2018, 2022, 2024)
+ANOS_PADRAO = (2002, 2006, 2010, 2014, 2018, 2022, 2024, 2026)
 SAIDA = "certidoes_tse.json"
 ORGAO = "TSE"
 TIPO = "Registro de candidatura"

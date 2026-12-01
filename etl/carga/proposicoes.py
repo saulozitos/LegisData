@@ -75,12 +75,30 @@ def _linhas(
     return linhas, lidas, sem_id
 
 
+COLUNAS_AUTORIA_SENADO = {"ext_id": "int", "senador_id": "int", "principal": "boolean", "ordem": "int"}
+
+
+def _autorias_do_senado(data_dir: Path) -> List[List[Any]]:
+    """(matéria, senador, principal, ordem) de cada assinatura das matérias do Senado que trazem a lista de `autores`."""
+    linhas: List[List[Any]] = []
+    for p in load_json(Path(data_dir) / "proposicoes_senado.json", []) or []:
+        if not isinstance(p, dict) or not inteiro(p.get("senado_id")):
+            continue
+        for ordem, autor in enumerate(p.get("autores") or [], start=1):
+            if isinstance(autor, dict) and inteiro(autor.get("senado_id")):
+                linhas.append(
+                    [inteiro(p["senado_id"]), inteiro(autor["senado_id"]), bool(autor.get("principal")), ordem]
+                )
+    return linhas
+
+
 def carregar_proposicoes(cursor: Any, data_dir: Path, allow_unverified: bool) -> Optional[Resultado]:
     camara, lidas_c, sem_c = _linhas(data_dir, "proposicoes_2023.json", "CAMARA", "camara_id", allow_unverified)
     senado, lidas_s, sem_s = _linhas(data_dir, "proposicoes_senado.json", "SENADO", "senado_id", allow_unverified)
     linhas = [[n, *linha[1:]] for n, linha in enumerate(camara + senado, start=1)]
     criar_rejeitos(cursor)
     tabela_temporaria(cursor, "_in_prop", COLUNAS, linhas)
+    tabela_temporaria(cursor, "_in_autoria_senado", COLUNAS_AUTORIA_SENADO, _autorias_do_senado(data_dir))
     executar_sql(cursor, "proposicoes")
     rejeitos = ler_rejeitos(cursor)
     if sem_c + sem_s:

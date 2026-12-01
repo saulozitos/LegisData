@@ -1,6 +1,6 @@
 import { useId, useState } from 'react';
 import { Flag } from 'lucide-react';
-import { enviarRelatoDeErro, type AlvoDoRelato } from '@/services/api';
+import { enviarRelatoDeErro, type AlvoDoRelato, type NaturezaDoRelato } from '@/services/api';
 
 interface ReportarErroProps {
   alvoTipo: AlvoDoRelato;
@@ -12,10 +12,13 @@ interface ReportarErroProps {
   secao?: string | null;
   /** Texto do botão; padrão "Encontrou uma informação incorreta?". */
   rotulo?: string;
+  /** `DIREITO_DE_RESPOSTA`: a pessoa citada pede para registrarmos a versão dela; o contato passa a ser obrigatório. */
+  natureza?: NaturezaDoRelato;
 }
 
 /** "Encontrou uma informação incorreta?" já ligado ao que a pessoa está consultando. */
-export default function ReportarErro({ alvoTipo, alvoId, alvoRotulo, secao, rotulo }: ReportarErroProps) {
+export default function ReportarErro({ alvoTipo, alvoId, alvoRotulo, secao, rotulo, natureza = 'ERRO' }: ReportarErroProps) {
+  const direitoDeResposta = natureza === 'DIREITO_DE_RESPOSTA';
   const [aberto, setAberto] = useState(false);
   const [descricao, setDescricao] = useState('');
   const [contato, setContato] = useState('');
@@ -31,6 +34,7 @@ export default function ReportarErro({ alvoTipo, alvoId, alvoRotulo, secao, rotu
     try {
       const resposta = await enviarRelatoDeErro({
         alvo_tipo: alvoTipo,
+        natureza,
         alvo_id: alvoId ?? null,
         alvo_rotulo: alvoRotulo ?? null,
         secao: secao ?? null,
@@ -57,7 +61,7 @@ export default function ReportarErro({ alvoTipo, alvoId, alvoRotulo, secao, rotu
         className="inline-flex items-center gap-1.5 text-xs text-slate-400 hover:text-amber-300 underline-offset-2 hover:underline"
       >
         <Flag className="w-3.5 h-3.5" aria-hidden="true" />
-        {rotulo ?? 'Encontrou uma informação incorreta?'}
+        {rotulo ?? (direitoDeResposta ? 'Direito de resposta' : 'Encontrou uma informação incorreta?')}
       </button>
     );
   }
@@ -65,17 +69,17 @@ export default function ReportarErro({ alvoTipo, alvoId, alvoRotulo, secao, rotu
   return (
     <form
       onSubmit={enviar}
-      aria-label="Relatar informação incorreta"
+      aria-label={direitoDeResposta ? 'Direito de resposta' : 'Relatar informação incorreta'}
       className="rounded-xl border border-amber-500/30 bg-slate-950/70 p-3 space-y-2.5 text-xs"
     >
       <p className="font-semibold text-slate-200">
-        Relatar informação incorreta
+        {direitoDeResposta ? 'Direito de resposta' : 'Relatar informação incorreta'}
         {alvoRotulo ? <span className="font-normal text-slate-400">: {alvoRotulo}</span> : null}
         {secao ? <span className="font-normal text-slate-400"> ({secao})</span> : null}
       </p>
       <div>
         <label htmlFor={`${id}-descricao`} className="block text-slate-300 mb-1">
-          O que está errado e qual seria o correto?
+          {direitoDeResposta ? 'Qual é a sua versão? Registramos o texto como você o escrever.' : 'O que está errado e qual seria o correto?'}
         </label>
         <textarea
           id={`${id}-descricao`}
@@ -91,13 +95,14 @@ export default function ReportarErro({ alvoTipo, alvoId, alvoRotulo, secao, rotu
       </div>
       <div>
         <label htmlFor={`${id}-contato`} className="block text-slate-300 mb-1">
-          E-mail para retorno (opcional)
+          {direitoDeResposta ? 'E-mail para retorno (obrigatório)' : 'E-mail para retorno (opcional)'}
         </label>
         <input
           id={`${id}-contato`}
           type="email"
           value={contato}
           onChange={(e) => setContato(e.target.value)}
+          required={direitoDeResposta}
           maxLength={200}
           className="w-full rounded-lg bg-slate-900 border border-slate-700 p-2 text-slate-100 focus:outline-none focus:ring-2 focus:ring-cyan-400"
         />
@@ -115,7 +120,7 @@ export default function ReportarErro({ alvoTipo, alvoId, alvoRotulo, secao, rotu
           disabled={estado === 'enviando' || descricao.trim().length < 10}
           className="px-3 py-1.5 rounded-lg bg-amber-500 text-slate-950 font-bold disabled:opacity-50"
         >
-          {estado === 'enviando' ? 'Enviando...' : 'Enviar relato'}
+          {estado === 'enviando' ? 'Enviando...' : direitoDeResposta ? 'Enviar pedido' : 'Enviar relato'}
         </button>
         <button type="button" onClick={() => setAberto(false)} className="px-3 py-1.5 rounded-lg border border-slate-700 text-slate-300">
           Fechar

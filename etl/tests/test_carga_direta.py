@@ -491,6 +491,60 @@ def test_duas_materias_do_senado_com_a_mesma_numeracao_nao_dependem_da_ordem_nem
         ]  # a de menor id adota a da Câmara; a outra fica como proposição própria
 
 
+def materia_do_senado(senado_id: int, numero: int, **extra) -> Dict[str, Any]:
+    return {
+        "senado_id": senado_id, "tipo": "PL", "numero": numero, "ano": 2023, "titulo": f"PL {numero}/2023", "ementa": "x",
+        "data_apresentacao": "2023-03-01", **extra,
+    }  # fmt: skip
+
+
+def test_autoria_do_senado_vem_da_lista_de_cada_senador_e_nao_duplica_ao_repetir(banco, tmp_path):
+    escrever(tmp_path, "senadores_senado.json", [senador(10, "Senadora A"), senador(11, "Senador B")])
+    escrever(
+        tmp_path,
+        "proposicoes_senado.json",
+        [
+            # autor_nome de um só (a pesquisa de matérias) é o que havia antes; a lista dos senadores o substitui
+            materia_do_senado(
+                600, 1, autor_nome="Senadora A", autor_fonte="API",
+                autores=[{"senado_id": 10, "principal": True}, {"senado_id": 11, "principal": False}],
+            ),
+            materia_do_senado(601, 2, autores=[{"senado_id": 11, "principal": True}, {"senado_id": 999, "principal": False}]),
+            materia_do_senado(602, 3, autor_nome="Senador B", autor_fonte="API"),  # sem a lista: continua como estava
+        ],
+    )  # fmt: skip
+    consulta_autoria = (
+        "SELECT p.id_senado, pe.nome_exibicao, a.tipo_codigo, a.ordem FROM leg.autoria a "
+        "JOIN leg.proposicao p ON p.id = a.proposicao_id JOIN core.pessoa pe ON pe.id = a.pessoa_id "
+        "ORDER BY p.id_senado, a.ordem"
+    )
+    esperado = [
+        (600, "Senadora A", "AUTOR_PRINCIPAL", 1),
+        (600, "Senador B", "COAUTOR", 2),
+        (601, "Senador B", "AUTOR_PRINCIPAL", 1),  # o código 999 não tem pessoa no cadastro: nada é ligado por nome
+    ]
+    for _ in range(3):
+        carga(banco, tmp_path).carregar(["partidos", "pessoas", "proposicoes"])
+        autorias = consulta(banco, consulta_autoria)
+        assert autorias[:3] == esperado
+        assert len(autorias) == 3 or autorias[3][0] == 602  # a 602 só tem o autor único do arquivo, se for resolvível
+
+
+def test_autoria_do_senado_nao_toca_a_autoria_do_csv_da_camara(banco, tmp_path):
+    escrever(tmp_path, "deputados_camara.json", [deputado(1, "Ana")])
+    escrever(tmp_path, "senadores_senado.json", [senador(10, "Senadora A")])
+    escrever(tmp_path, "proposicoes_2023.json", [proposicao_camara(100, 7)])  # a Câmara já tem autor (Ana)
+    escrever(
+        tmp_path, "proposicoes_senado.json", [materia_do_senado(700, 7, autores=[{"senado_id": 10, "principal": True}])]
+    )
+    carga(banco, tmp_path).carregar(["partidos", "pessoas", "proposicoes"])
+    assert consulta(
+        banco,
+        "SELECT pe.nome_exibicao FROM leg.autoria a JOIN leg.proposicao p ON p.id = a.proposicao_id "
+        "JOIN core.pessoa pe ON pe.id = a.pessoa_id WHERE p.id_senado = 700",
+    ) == [("Ana",)]
+
+
 # ── votações ───────────────────────────────────────────────────────────────────────────────────────────────────────
 def sessao_camara(id_externo: str, camara_id: int, **extra) -> Dict[str, Any]:
     return {

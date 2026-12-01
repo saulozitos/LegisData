@@ -7,6 +7,9 @@ import { ErrorState, EmptyState } from "@/components/StateViews";
 
 interface PartyEvolutionChartProps {
   casa: string;
+  /** Período do governo escolhido na linha do tempo; sem ele a série cobre todo o intervalo padrão. */
+  anoInicio?: number;
+  anoFim?: number;
 }
 
 const LARGURA = 760;
@@ -37,9 +40,9 @@ function trechos(serie: PartyEvolutionSeries["serie"]): PartyEvolutionSeries["se
   return resultado;
 }
 
-export default function PartyEvolutionChart({ casa }: PartyEvolutionChartProps) {
-  const { data, loading, error, retry } = useApi(`party_ippm_evolution_${casa}`, (signal) =>
-    getPartyIPPMEvolution({ casa }, signal)
+export default function PartyEvolutionChart({ casa, anoInicio, anoFim }: PartyEvolutionChartProps) {
+  const { data, loading, error, retry } = useApi(`party_ippm_evolution_${casa}_${anoInicio ?? ""}_${anoFim ?? ""}`, (signal) =>
+    getPartyIPPMEvolution({ casa, ano_inicio: anoInicio, ano_fim: anoFim }, signal)
   );
   const [escolha, setEscolha] = useState<string[] | null>(null);
 

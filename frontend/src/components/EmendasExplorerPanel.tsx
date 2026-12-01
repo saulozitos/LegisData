@@ -26,6 +26,8 @@ import { useDebounce } from "@/hooks/useDebounce";
 import { ApiError } from "@/lib/errors";
 import { fmtBRL, fmtNum, fmtPct } from "@/lib/format";
 import { EmptyState, ErrorState, LoadingState } from "@/components/StateViews";
+import FiltroDoMandato from "@/components/FiltroDoMandato";
+import { chaveDoMandato, periodoDoMandato, useMandatoGlobal } from "@/lib/mandatoGlobal";
 
 interface EmendasExplorerPanelProps {
   onSelectPolitician?: (politicianId: string) => void;
@@ -77,23 +79,40 @@ export default function EmendasExplorerPanel({ onSelectPolitician }: EmendasExpl
   // Controle do Dicionário Cidadão
   const [dicionarioAberto, setDicionarioAberto] = useState(false);
 
+  // O mandato escolhido na linha do tempo recorta os totais e as buscas pelo ano da emenda
+  const mandato = useMandatoGlobal();
+  const anos = periodoDoMandato(mandato);
+  const chaveMandato = chaveDoMandato(mandato);
+
   // Queries
-  const resumoQuery = useApi("emendas:resumo", (signal) => getEmendasResumo(signal));
+  const resumoQuery = useApi(`emendas:resumo:${chaveMandato}`, (signal) => getEmendasResumo(signal, anos));
 
   const localidadeQuery = useApi(
-    `emendas:loc:${debouncedLocalidade}`,
-    (signal) => getEmendasPorLocalidade(debouncedLocalidade, 50, signal),
+    `emendas:loc:${debouncedLocalidade}:${chaveMandato}`,
+    (signal) => getEmendasPorLocalidade(debouncedLocalidade, 50, signal, anos),
     localidadeValida(debouncedLocalidade) && activeTab === "localidade"
   );
 
   const autorQuery = useApi(
-    `emendas:autor:${debouncedAutor}`,
-    (signal) => getEmendasPorAutor(debouncedAutor, 50, signal),
+    `emendas:autor:${debouncedAutor}:${chaveMandato}`,
+    (signal) => getEmendasPorAutor(debouncedAutor, 50, signal, anos),
     debouncedAutor.length >= TERMO_MINIMO && activeTab === "institucional"
   );
 
   if (resumoQuery.loading && !resumoQuery.data) {
     return <LoadingState label="Carregando acervo de emendas orçamentárias da União..." />;
+  }
+
+  if (mandato.id && resumoQuery.error instanceof ApiError && resumoQuery.error.status === 404) {
+    return (
+      <div className="space-y-4">
+        <FiltroDoMandato />
+        <EmptyState
+          title="Sem emendas neste período"
+          message="O Portal da Transparência publica as emendas a partir de 2019. Escolha um governo mais recente na linha do tempo ou veja todos os mandatos."
+        />
+      </div>
+    );
   }
 
   if (resumoQuery.error || !resumoQuery.data) {
@@ -111,6 +130,7 @@ export default function EmendasExplorerPanel({ onSelectPolitician }: EmendasExpl
 
   return (
     <div className="space-y-8 animate-in fade-in duration-300">
+      <FiltroDoMandato />
       {/* ─── CABEÇALHO DO PAINEL ──────────────────────────────────────────────── */}
       <div className="bg-gradient-to-br from-slate-900 via-slate-900/90 to-amber-950/20 border border-slate-800 rounded-3xl p-6 sm:p-8 shadow-2xl relative overflow-hidden">
         <div className="absolute top-0 right-0 w-96 h-96 bg-amber-500/5 rounded-full blur-3xl pointer-events-none" />

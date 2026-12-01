@@ -227,21 +227,34 @@ def _por_area(linhas: List[Any]) -> List[Dict[str, Any]]:
     ]
 
 
-def resumo(db: Session) -> Dict[str, Any]:
-    """Panorama geral das emendas: totais, tipo de autor, área, ano e as dez UFs mais beneficiadas."""
+def _anos(ano_inicio: Optional[int], ano_fim: Optional[int]) -> Dict[str, Optional[int]]:
+    if ano_inicio is not None and ano_fim is not None and ano_inicio > ano_fim:
+        raise ErroDeDominio(422, "O ano inicial não pode ser maior que o final.")
+    return {"ano_inicio": ano_inicio, "ano_fim": ano_fim}
+
+
+def resumo(db: Session, ano_inicio: Optional[int] = None, ano_fim: Optional[int] = None) -> Dict[str, Any]:
+    """Panorama das emendas (de todos os anos ou do período): totais, tipo de autor, área, ano e as dez UFs mais beneficiadas."""
+    anos_pedidos = _anos(ano_inicio, ano_fim)
     total = db.execute(
-        text("SELECT count(*) AS n, sum(valor_empenhado) AS emp, sum(valor_pago) AS pago FROM fin.emenda")
+        text(
+            "SELECT count(*) AS n, sum(valor_empenhado) AS emp, sum(valor_pago) AS pago FROM fin.emenda WHERE "
+            "(CAST(:ano_inicio AS int) IS NULL OR ano >= CAST(:ano_inicio AS int)) AND (CAST(:ano_fim AS int) IS NULL OR ano <= CAST(:ano_fim AS int))"
+        ),
+        anos_pedidos,
     ).one()
     if not total.n:
-        raise ErroDeDominio(404, "Dados de emendas orçamentárias não encontrados.")
+        sem_dados = "Nenhuma emenda orçamentária no período informado." if ano_inicio or ano_fim else None
+        raise ErroDeDominio(404, sem_dados or "Dados de emendas orçamentárias não encontrados.")
     empenhado, pago = float(total.emp), float(total.pago)
 
     por_tipo_autor: Dict[str, Any] = {}
     for r in db.execute(
         text(
             "SELECT tipo_autor, sum(valor_empenhado) AS emp, sum(valor_pago) AS pago, count(*) AS n FROM fin.emenda "
-            "GROUP BY tipo_autor ORDER BY tipo_autor"
-        )
+            "WHERE (CAST(:ano_inicio AS int) IS NULL OR ano >= CAST(:ano_inicio AS int)) AND (CAST(:ano_fim AS int) IS NULL OR ano <= CAST(:ano_fim AS int)) GROUP BY tipo_autor ORDER BY tipo_autor"
+        ),
+        anos_pedidos,
     ):
         meta = meta_do_tipo_de_autor(r.tipo_autor)
         por_tipo_autor[r.tipo_autor] = {
@@ -256,21 +269,23 @@ def resumo(db: Session) -> Dict[str, Any]:
     areas = db.execute(
         text(
             "SELECT coalesce(funcao, :sem_funcao) AS area, sum(valor_empenhado) AS empenhado, sum(valor_pago) AS pago, "
-            "count(*) AS quantidade FROM fin.emenda GROUP BY 1 ORDER BY pago DESC, 1"
+            "count(*) AS quantidade FROM fin.emenda WHERE (CAST(:ano_inicio AS int) IS NULL OR ano >= CAST(:ano_inicio AS int)) AND (CAST(:ano_fim AS int) IS NULL OR ano <= CAST(:ano_fim AS int)) GROUP BY 1 ORDER BY pago DESC, 1"
         ),
-        {"sem_funcao": AREA_SEM_FUNCAO},
+        {"sem_funcao": AREA_SEM_FUNCAO, **anos_pedidos},
     ).all()
     anos = db.execute(
         text(
             "SELECT ano, sum(valor_empenhado) AS emp, sum(valor_pago) AS pago, count(*) AS n FROM fin.emenda "
-            "GROUP BY ano ORDER BY ano"
-        )
+            "WHERE (CAST(:ano_inicio AS int) IS NULL OR ano >= CAST(:ano_inicio AS int)) AND (CAST(:ano_fim AS int) IS NULL OR ano <= CAST(:ano_fim AS int)) GROUP BY ano ORDER BY ano"
+        ),
+        anos_pedidos,
     ).all()
     ufs = db.execute(
         text(
             "SELECT uf, sum(valor_empenhado) AS emp, sum(valor_pago) AS pago, count(*) AS n FROM fin.emenda "
-            "WHERE uf IS NOT NULL GROUP BY uf ORDER BY pago DESC, uf LIMIT 10"
-        )
+            "WHERE uf IS NOT NULL AND (CAST(:ano_inicio AS int) IS NULL OR ano >= CAST(:ano_inicio AS int)) AND (CAST(:ano_fim AS int) IS NULL OR ano <= CAST(:ano_fim AS int)) GROUP BY uf ORDER BY pago DESC, uf LIMIT 10"
+        ),
+        anos_pedidos,
     ).all()
     return {
         "estatisticas_gerais": {
@@ -358,10 +373,11 @@ _BUSCA = text(
         SELECT id, codigo_emenda, ano, funcao, tipo_emenda, valor_empenhado, valor_pago, autor_texto, tipo_autor,
                localidade_destino
         FROM fin.emenda
-        WHERE (:modo = 'autor' AND (ref.contem_texto(autor_texto, :termo) OR autor_codigo = :termo))
+        WHERE ((:modo = 'autor' AND (ref.contem_texto(autor_texto, :termo) OR autor_codigo = :termo))
            OR (:modo = 'localidade' AND (
                   (CAST(:sigla AS text) IS NOT NULL AND uf = CAST(:sigla AS text))
-               OR (CAST(:sigla AS text) IS NULL AND ref.contem_texto(localidade_destino, :termo))))
+               OR (CAST(:sigla AS text) IS NULL AND ref.contem_texto(localidade_destino, :termo)))))
+          AND (CAST(:ano_inicio AS int) IS NULL OR ano >= CAST(:ano_inicio AS int)) AND (CAST(:ano_fim AS int) IS NULL OR ano <= CAST(:ano_fim AS int))
     )
     SELECT json_build_object(
         'total', (SELECT json_build_object('n', count(*), 'emp', sum(valor_empenhado), 'pago', sum(valor_pago),
@@ -394,7 +410,9 @@ def _objetos(linhas: List[Dict[str, Any]]) -> List[SimpleNamespace]:
     return [SimpleNamespace(**linha) for linha in linhas]
 
 
-def _executa_busca(db: Session, modo: str, termo: str, limite: int) -> Dict[str, Any]:
+def _executa_busca(
+    db: Session, modo: str, termo: str, limite: int, anos: Optional[Dict[str, Optional[int]]] = None
+) -> Dict[str, Any]:
     """
     Roda a busca sob o limite de buscas simultâneas e de tempo. Sem vaga, responde 503; se o banco cancela a consulta por
     demora (SQLSTATE 57014), responde 400 pedindo um termo mais específico. O limite de tempo vale só na transação.
@@ -409,6 +427,7 @@ def _executa_busca(db: Session, modo: str, termo: str, limite: int) -> Dict[str,
             "sigla": _sigla_da_busca(termo) if modo == "localidade" else None,
             "sem_funcao": AREA_SEM_FUNCAO,
             "limite": limite,
+            **(anos or {"ano_inicio": None, "ano_fim": None}),
         }
         try:
             resultado: Dict[str, Any] = db.execute(_BUSCA, parametros).scalar_one()
@@ -422,10 +441,12 @@ def _executa_busca(db: Session, modo: str, termo: str, limite: int) -> Dict[str,
         _BUSCAS_SIMULTANEAS.release()
 
 
-def por_localidade(db: Session, localidade: str, limite: int) -> Dict[str, Any]:
+def por_localidade(
+    db: Session, localidade: str, limite: int, ano_inicio: Optional[int] = None, ano_fim: Optional[int] = None
+) -> Dict[str, Any]:
     """Emendas destinadas a uma cidade ou estado (a sigla da UF, ou um trecho do nome sem acento nem caixa)."""
     termo = _termo_valido(db, localidade, "A localidade", "da localidade", aceita_sigla=True)
-    dados = _executa_busca(db, "localidade", termo, limite)
+    dados = _executa_busca(db, "localidade", termo, limite, _anos(ano_inicio, ano_fim))
     total = dados["total"]
     if not total["n"] or not dados["linhas"]:
         raise ErroDeDominio(404, "Nenhuma emenda encontrada para essa localidade.")
@@ -445,10 +466,12 @@ def por_localidade(db: Session, localidade: str, limite: int) -> Dict[str, Any]:
     }
 
 
-def por_autor(db: Session, autor: str, limite: int) -> Dict[str, Any]:
+def por_autor(
+    db: Session, autor: str, limite: int, ano_inicio: Optional[int] = None, ano_fim: Optional[int] = None
+) -> Dict[str, Any]:
     """Emendas de um autor (parlamentar, comissão ou bancada), pelo trecho do nome ou pelo código do autor."""
     termo = _termo_valido(db, autor, "O autor", "do autor")
-    dados = _executa_busca(db, "autor", termo, limite)
+    dados = _executa_busca(db, "autor", termo, limite, _anos(ano_inicio, ano_fim))
     total = dados["total"]
     if not total["n"] or not dados["linhas"]:
         raise ErroDeDominio(404, "Nenhuma emenda encontrada para esse autor.")

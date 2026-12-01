@@ -1,4 +1,5 @@
 import type { Metadata, Viewport } from "next";
+import Link from "next/link";
 import "./globals.css";
 
 export const metadata: Metadata = {
@@ -36,6 +37,15 @@ export default function RootLayout({
           {children}
         </div>
         <footer className="border-t border-slate-900 bg-slate-950/90 py-6 text-center text-xs text-slate-400">
+          <nav aria-label="Páginas de apoio" className="max-w-7xl mx-auto px-4 pb-4 flex flex-wrap items-center justify-center gap-x-5 gap-y-2">
+            <Link href="/plenario" className="hover:text-slate-200 underline-offset-2 hover:underline">Agenda do Plenário</Link>
+            <Link href="/licitacoes" className="hover:text-slate-200 underline-offset-2 hover:underline">Licitações</Link>
+            <Link href="/impostometro" className="hover:text-slate-200 underline-offset-2 hover:underline">Impostômetro</Link>
+            <Link href="/monitorando" className="hover:text-slate-200 underline-offset-2 hover:underline">Monitorando</Link>
+            <Link href="/cargos" className="hover:text-slate-200 underline-offset-2 hover:underline">Cargos</Link>
+            <Link href="/dicionario-politico" className="hover:text-slate-200 underline-offset-2 hover:underline">Dicionário político</Link>
+            <Link href="/como-atualizamos" className="hover:text-slate-200 underline-offset-2 hover:underline">Como atualizamos</Link>
+          </nav>
           <div className="max-w-7xl mx-auto px-4 flex flex-col md:flex-row items-center justify-between gap-4">
             <div className="flex items-center gap-2 text-slate-400">
               <span className="w-2 h-2 rounded-full bg-emerald-500 shadow-sm shadow-emerald-500/50" />

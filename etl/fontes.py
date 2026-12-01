@@ -54,6 +54,25 @@ FONTES: Dict[str, Fonte] = {
         "Histórico de mandatos dos deputados (Câmara)", extrair=("camara_historico",), carregar=("camara_historico",)
     ),
     "presenca": Fonte("Presença em plenário", extrair=("presenca",), carregar=("load_presenca",)),
+    "fotos": Fonte(
+        "Foto normalizada (400x500, WebP) dos parlamentares", extrair=("load_fotos",), carregar=("load_fotos",)
+    ),
+    "resultados": Fonte(
+        "Resultado das candidaturas federais e de governador (TSE)",
+        extrair=("load_resultados",),
+        carregar=("load_resultados",),
+    ),
+    "receitas": Fonte(
+        "Receitas realizadas da União por mês e origem (Portal da Transparência)",
+        extrair=("load_receitas",),
+        carregar=("load_receitas",),
+    ),
+    "licitacoes": Fonte(
+        "Licitações abertas da Câmara e do Senado (PNCP)", extrair=("load_licitacoes",), carregar=("load_licitacoes",)
+    ),
+    "agenda": Fonte(
+        "Agenda e pauta do Plenário da Câmara e do Senado", extrair=("load_agenda",), carregar=("load_agenda",)
+    ),
     "economia": Fonte(
         "Séries econômicas, mandatos presidenciais, composição do Congresso, PNAD e finanças",
         extrair=("economic", "composicao", "pnad", "ceap"),

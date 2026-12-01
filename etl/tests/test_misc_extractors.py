@@ -92,3 +92,59 @@ def test_senadores_duplicados_na_resposta_viram_um(tmp_path):
     resposta = {"ListaParlamentarEmExercicio": {"Parlamentares": {"Parlamentar": [parlamentar, parlamentar]}}}
     senadores = SenadoExtractor(raw_cache_dir=tmp_path, http=HttpFalso(resposta)).fetch_senadores_em_exercicio()
     assert [s["senado_id"] for s in senadores] == [5]
+
+
+def _autoria(sigla, cod, principal, numero=1, ano=2023):
+    return {
+        "Materia": {
+            "Codigo": str(cod),
+            "Sigla": sigla,
+            "Numero": str(numero),
+            "Ano": str(ano),
+            "DescricaoIdentificacao": f"{sigla} {numero}/{ano}",
+            "Ementa": "Ementa",
+            "Data": f"{ano}-03-01",
+        },
+        "IndicadorAutorPrincipal": "Sim" if principal else "Não",
+    }
+
+
+class HttpDasAutorias:
+    """Responde a lista de autorias de cada senador (`None` simula o senador sem resposta)."""
+
+    def __init__(self, por_senador):
+        self.por_senador = por_senador
+
+    def get_json(self, url, **_):
+        from etl.utils.http_client import HttpError
+
+        codigo = int(url.split("/senador/")[1].split("/")[0])
+        autorias = self.por_senador[codigo]
+        if autorias is None:
+            raise HttpError(url, 500, "fora do ar")
+        return {"MateriasAutoriaParlamentar": {"Parlamentar": {"Autorias": {"Autoria": autorias}}}}
+
+
+def test_autorias_dos_senadores_juntam_quem_assinou_cada_materia_e_pulam_o_que_a_base_nao_aceita(tmp_path):
+    http = HttpDasAutorias(
+        {
+            1: [_autoria("PL", 10, True), _autoria("RQS", 11, True), _autoria("PEC", 12, False)],
+            2: [
+                _autoria("PL", 10, False),
+                {"Materia": {"Sigla": "PL", "Codigo": "x"}},
+            ],  # registro sem número: ignorado
+            3: None,
+        }
+    )
+    ext = SenadoExtractor(raw_cache_dir=tmp_path, http=http)
+    materias = {12: {"senado_id": 12, "tipo": "PEC", "numero": 1, "ano": 2023}}  # já veio da pesquisa de matérias
+    contagem = ext.fetch_autorias_dos_senadores({1: "Ana", 2: "Beto", 3: "Caio"}, materias)
+    assert contagem == {"senadores": 3, "sem_resposta": 1, "materias_novas": 1}
+    assert sorted(materias) == [10, 12]  # RQS (requerimento interno) não entra
+    assert materias[10]["autores"] == [
+        {"senado_id": 1, "nome": "Ana", "principal": True},
+        {"senado_id": 2, "nome": "Beto", "principal": False},
+    ]
+    assert materias[10]["autor_nome"] == "Ana"  # o primeiro autor principal é o autor da matéria
+    assert materias[12]["autores"] == [{"senado_id": 1, "nome": "Ana", "principal": False}]
+    assert not materias[12].get("autor_nome")  # só coautor: não vira autor principal

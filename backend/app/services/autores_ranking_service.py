@@ -12,6 +12,7 @@ from app.core.errors import ErroDeDominio
 from app.core.query_utils import escape_like, is_filter_all
 from app.services.derivados_service import garantir_atualizados
 from app.services.party_catalog_service import SEM_PARTIDO_SIGLA
+from app.services.periodos import limites_dos_anos
 from sqlalchemy import bindparam, text
 from sqlalchemy.orm import Session
 
@@ -46,6 +47,8 @@ _AGREGADO_SQL = text(
     FROM leg.mv_autoria_pontuada_unica v
     JOIN leg.proposicao p ON p.id = v.proposicao_id
     WHERE (cardinality(CAST(:setores AS text[])) = 0 OR p.area_tematica ILIKE ANY (CAST(:setores AS text[])))
+      AND (CAST(:inicio AS date) IS NULL OR p.data_apresentacao >= CAST(:inicio AS date))
+      AND (CAST(:fim AS date) IS NULL OR p.data_apresentacao <= CAST(:fim AS date))
       AND (CAST(:partido AS text) IS NULL OR EXISTS (
             SELECT 1 FROM core.vw_partido_atual pa
              WHERE pa.pessoa_id = v.pessoa_id AND pa.canonico_sigla_normalizada = ref.normalizar_texto(:partido)))
@@ -75,6 +78,8 @@ _SETORES_SQL = text(
     SELECT a.pessoa_id, p.area_tematica, count(*) AS total_setor
     FROM leg.autoria a JOIN leg.proposicao p ON p.id = a.proposicao_id
     WHERE a.pessoa_id = ANY(:ids) AND a.tipo_codigo <> 'INSTITUCIONAL'
+      AND (CAST(:inicio AS date) IS NULL OR p.data_apresentacao >= CAST(:inicio AS date))
+      AND (CAST(:fim AS date) IS NULL OR p.data_apresentacao <= CAST(:fim AS date))
     GROUP BY a.pessoa_id, p.area_tematica
     ORDER BY a.pessoa_id, total_setor DESC
     """
@@ -126,13 +131,22 @@ def _ordenar(autores: List[Dict[str, Any]], criterio: str) -> None:
 
 
 def ranking_autores(
-    db: Session, limite: int, partido: Optional[str], setor: Optional[str], criterio: str
+    db: Session,
+    limite: int,
+    partido: Optional[str],
+    setor: Optional[str],
+    criterio: str,
+    ano_inicio: Optional[int] = None,
+    ano_fim: Optional[int] = None,
 ) -> List[Dict[str, Any]]:
     criterio = criterio.lower().strip()
     if criterio not in CRITERIOS:
         raise ErroDeDominio(422, f"Critério inválido. Use um de: {', '.join(CRITERIOS)}.")
 
+    inicio, fim = limites_dos_anos(ano_inicio, ano_fim)
     parametros: Dict[str, Any] = {
+        "inicio": inicio,
+        "fim": fim,
         "leis": list(STATUS_LEI),
         "setores": _termos_do_setor(setor),
         "partido": None if is_filter_all(partido) else str(partido).strip(),
@@ -172,7 +186,9 @@ def ranking_autores(
         ).mappings()
     }
     setores: Dict[int, List[Tuple[str, int]]] = {}
-    for pessoa_id, area, quantidade in db.execute(_SETORES_SQL, {"ids": pessoa_ids}).all():
+    for pessoa_id, area, quantidade in db.execute(
+        _SETORES_SQL, {"ids": pessoa_ids, "inicio": inicio, "fim": fim}
+    ).all():
         setores.setdefault(pessoa_id, []).append((area or "Geral", quantidade))
 
     ranking = []

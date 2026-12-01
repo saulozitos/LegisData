@@ -2,6 +2,8 @@
 
 import ReportarErro from "@/components/ReportarErro";
 import Compartilhar from "@/components/Compartilhar";
+import BotaoMonitorar from "@/components/BotaoMonitorar";
+import FotoParlamentar from "@/components/FotoParlamentar";
 import { montarLink } from "@/lib/compartilhar";
 import React from "react";
 import {
@@ -15,9 +17,9 @@ import {
 } from "lucide-react";
 import type { PoliticoDossier } from "@/services/api";
 import { fmtNum } from "@/lib/format";
-import { safeExternalUrl } from "@/lib/safeUrl";
 import PartyLink from "@/components/PartyLink";
 import BasometroCard from "./BasometroCard";
+import EleicaoRecente from "./EleicaoRecente";
 import FonteDoDado from "@/components/FonteDoDado";
 import { formatMoney, getFichaStatus } from "./format";
 import type { DossierTab } from "./types";
@@ -66,22 +68,7 @@ export default function PoliticianHeaderCard({ dossier, onBack, onChangeTab, onS
             <div className="flex flex-col md:flex-row items-start md:items-center justify-between gap-6 pb-6 border-b border-slate-800">
               <div className="flex items-center gap-4.5">
                 {/* Foto Oficial */}
-                <div className="relative w-20 h-20 sm:w-24 sm:h-24 rounded-2xl overflow-hidden bg-slate-800 border-2 border-cyan-500/40 shadow-lg flex-shrink-0 flex items-center justify-center">
-                  {safeExternalUrl(perfil?.foto_url) ? (
-                    <img
-                      src={safeExternalUrl(perfil?.foto_url)}
-                      alt=""
-                      referrerPolicy="no-referrer"
-                      className="w-full h-full object-cover object-top"
-                      onError={(e) => {
-                        e.currentTarget.style.display = "none";
-                      }}
-                    />
-                  ) : null}
-                  <div className="absolute inset-0 bg-slate-800 -z-10 flex items-center justify-center font-bold text-cyan-400 text-lg">
-                    {perfil?.partido_atual?.slice(0, 2) ?? ""}
-                  </div>
-                </div>
+                <FotoParlamentar url={perfil?.foto_url} nome={perfil?.nome_eleitoral} tamanho="xl" className="border-2 border-cyan-500/40 shadow-lg" />
 
                 {/* Identificação */}
                 <div className="space-y-1">
@@ -112,6 +99,8 @@ export default function PoliticianHeaderCard({ dossier, onBack, onChangeTab, onS
                   </p>
                 </div>
               </div>
+
+              <EleicaoRecente resultados={dossier.resultados_eleitorais} />
 
               {/* Badges de Atividade Parlamentar e Ficha Limpa */}
               <div className="flex flex-col sm:flex-row md:flex-col items-start md:items-end gap-2 text-xs">
@@ -335,7 +324,21 @@ export default function PoliticianHeaderCard({ dossier, onBack, onChangeTab, onS
                   link: montarLink({ aba: "raiox", politico: perfil.id }, "/"),
                 }}
               />
+              <BotaoMonitorar
+                item={{
+                  id: perfil.id,
+                  nome: perfil.nome_eleitoral,
+                  detalhe: [perfil.cargo_atual, perfil.partido_atual].filter(Boolean).join(" · ") || null,
+                }}
+              />
               <ReportarErro alvoTipo="POLITICO" alvoId={perfil.id} alvoRotulo={perfil.nome_eleitoral} secao="Ficha do político" />
+              <ReportarErro
+                alvoTipo="POLITICO"
+                alvoId={perfil.id}
+                alvoRotulo={perfil.nome_eleitoral}
+                secao="Ficha do político"
+                natureza="DIREITO_DE_RESPOSTA"
+              />
             </div>
 
             {/* Mini-resumo de Mandatos & Legendas */}

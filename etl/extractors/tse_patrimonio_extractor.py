@@ -34,7 +34,7 @@ from etl.utils.provenance import mark_official
 logger = logging.getLogger("TSEPatrimonioExtractor")
 
 # Eleições com bens declarados disponíveis no TSE (2002 não tem arquivo `bem_candidato`).
-ANOS_PADRAO = (2006, 2010, 2014, 2018, 2022, 2024)
+ANOS_PADRAO = (2006, 2010, 2014, 2018, 2022, 2024, 2026)
 BEM_COLUNAS = {"SG_UE", "SQ_CANDIDATO", "VR_BEM_CANDIDATO", "DS_TIPO_BEM_CANDIDATO", "DS_BEM_CANDIDATO"}
 TOP_TIPOS = 6
 

@@ -4,6 +4,8 @@ import CoberturaDoPainel from "@/components/CoberturaDoPainel";
 import React, { useState, useMemo } from "react";
 import { getVotingCalendar } from "@/services/api";
 import { useApi } from "@/hooks/useApi";
+import FiltroDoMandato from "@/components/FiltroDoMandato";
+import { useMandatoGlobal } from "@/lib/mandatoGlobal";
 import { safeExternalUrl } from "@/lib/safeUrl";
 import { fmtNum } from "@/lib/format";
 import { EmptyState, ErrorState } from "@/components/StateViews";
@@ -54,17 +56,32 @@ export default function VotingCalendarPanel({
   const [monthFilter, setMonthFilter] = useState<number | "TODOS">("TODOS");
   const [selectedVotePropId, setSelectedVotePropId] = useState<string | null>(null);
 
-  const calendar = useApi(`voting-calendar:${selectedYear ?? "default"}`, (signal) =>
-    getVotingCalendar(selectedYear, signal)
+  // Com um governo escolhido na linha do tempo, o calendário só mostra os anos dele e abre no último
+  const mandato = useMandatoGlobal();
+  const anosDoMandato = useMemo(() => {
+    if (!mandato.id || !mandato.anoInicio || !mandato.anoFim) return null;
+    const anos: number[] = [];
+    for (let a = mandato.anoFim; a >= mandato.anoInicio; a--) anos.push(a);
+    return anos;
+  }, [mandato]);
+  const anoPedido = anosDoMandato
+    ? selectedYear !== undefined && anosDoMandato.includes(selectedYear)
+      ? selectedYear
+      : anosDoMandato[0]
+    : selectedYear;
+
+  const calendar = useApi(`voting-calendar:${anoPedido ?? "default"}`, (signal) =>
+    getVotingCalendar(anoPedido, signal)
   );
   // Dado do ano solicitado: nunca exibe dias de outro ano quando a requisição atual falha.
   const data = calendar.data ?? null;
   const isLoading = calendar.loading;
   // A lista de anos permanece disponível mesmo durante a troca/erro.
   const availableYears = useMemo(() => {
-    return (data ?? calendar.previousData)?.anos_disponiveis ?? [];
-  }, [data, calendar.previousData]);
-  const shownYear = selectedYear ?? data?.ano_selecionado;
+    const anos = (data ?? calendar.previousData)?.anos_disponiveis ?? [];
+    return anosDoMandato ? anos.filter((a) => anosDoMandato.includes(a)) : anos;
+  }, [data, calendar.previousData, anosDoMandato]);
+  const shownYear = anoPedido ?? data?.ano_selecionado;
 
   // Filtrar dias exibidos pelo mês selecionado
   const filteredDays = useMemo(() => {
@@ -81,15 +98,17 @@ export default function VotingCalendarPanel({
 
   // Lista consolidada de anos para o Combobox
   const allSelectableYears = useMemo(() => {
+    if (anosDoMandato) return anosDoMandato;
     const defaultYears = [2026, 2025, 2024, 2023, 2022, 2021, 2020, 2019];
     const s = new Set<number>(defaultYears);
     for (const y of availableYears) s.add(y);
     if (shownYear) s.add(shownYear);
     return Array.from(s).sort((a, b) => b - a);
-  }, [availableYears, shownYear]);
+  }, [availableYears, shownYear, anosDoMandato]);
 
   return (
     <div className="space-y-6">
+      <FiltroDoMandato nota="O calendário mostra só os anos desse governo." />
       {/* ======================================================== */}
       {/* 1. CABEÇALHO & SELETOR DE ANO */}
       {/* ======================================================== */}

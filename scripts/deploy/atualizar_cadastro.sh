@@ -78,7 +78,7 @@ FALHAS=0
 log "atualizando o Participe (consultas públicas abertas) ($IMAGEM)"
 no_conteiner python -m etl.pipelines.cidadania_atualizacao || { log "ERRO: a atualização do Participe falhou"; FALHAS=$((FALHAS + 1)); }
 log "atualizando cadastro e legislativo ($IMAGEM)"
-no_conteiner python -m etl.run_etl --fonte politicos --fonte camara-historico --fonte camara-bulk --fonte votacoes --fonte filiacoes --fonte proposicoes ||
+no_conteiner python -m etl.run_etl --fonte politicos --fonte camara-historico --fonte camara-bulk --fonte votacoes --fonte filiacoes --fonte proposicoes --fonte agenda --fonte licitacoes --fonte receitas --fonte fotos ||
   { log "ERRO: a carga do cadastro e do legislativo falhou"; FALHAS=$((FALHAS + 1)); }
 if ((FALHAS > 0)); then
   log "concluído com $FALHAS etapa(s) com erro"

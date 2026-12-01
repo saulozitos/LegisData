@@ -316,6 +316,89 @@ def _load_economia(recarregar_ceap_e_emendas: bool = False, extracao_fresca: boo
         print(f"    {nomes[chave]}:", resultado)
 
 
+def _load_agenda():
+    """Extrai a agenda e a pauta do Plenário (Câmara e Senado) e grava no banco; a agenda é o retrato de hoje."""
+    from etl.utils.bootstrap import ensure_backend_on_path
+
+    ensure_backend_on_path()
+    from app.core.database import engine
+
+    from etl.extractors.agenda_plenario_extractor import AgendaPlenarioExtractor
+    from etl.pipelines.agenda_loader import carregar as carregar_agenda
+
+    resultado = AgendaPlenarioExtractor().run()
+    contagem = carregar_agenda(engine, resultado)
+    print("    Agenda do Plenário:", contagem, "| falhas:", resultado["falhas"] or "nenhuma")
+    if resultado["falhas"]:
+        raise RuntimeError(f"agenda do Plenário: falha ao ler {', '.join(resultado['falhas'])}")
+
+
+def _load_licitacoes():
+    """Extrai as licitações abertas da Câmara e do Senado (PNCP) e grava no banco."""
+    from etl.utils.bootstrap import ensure_backend_on_path
+
+    ensure_backend_on_path()
+    from app.core.database import engine
+
+    from etl.extractors.licitacoes_extractor import LicitacoesExtractor
+    from etl.pipelines.licitacoes_loader import carregar as carregar_licitacoes
+
+    resultado = LicitacoesExtractor().run()
+    contagem = carregar_licitacoes(engine, resultado)
+    print("    Licitações abertas:", contagem, "| falhas:", resultado["falhas"] or "nenhuma")
+    if resultado["falhas"]:
+        raise RuntimeError(f"licitações: falha ao ler {', '.join(resultado['falhas'])}")
+
+
+def _load_receitas():
+    """Extrai as receitas realizadas da União por mês e origem (Portal da Transparência) e grava no banco."""
+    from etl.utils.bootstrap import ensure_backend_on_path
+
+    ensure_backend_on_path()
+    from app.core.database import engine
+
+    from etl.extractors.receitas_federais_extractor import ReceitasFederaisExtractor
+    from etl.pipelines.receitas_federais_loader import carregar as carregar_receitas
+
+    resultado = ReceitasFederaisExtractor().run()
+    contagem = carregar_receitas(engine, resultado)
+    print("    Receitas federais:", contagem, "| anos com falha:", resultado["falhas"] or "nenhum")
+    if resultado["falhas"]:
+        raise RuntimeError(f"receitas federais: falha nos anos {resultado['falhas']}")
+
+
+def _load_resultados():
+    """Extrai o resultado das candidaturas (TSE) e grava em core.resultado_eleitoral."""
+    from etl.utils.bootstrap import ensure_backend_on_path
+
+    ensure_backend_on_path()
+    from app.core.database import engine
+
+    from etl.extractors.tse_resultados_extractor import TSEResultadosExtractor
+    from etl.pipelines.resultados_eleitorais_loader import carregar as carregar_resultados
+
+    resultados = TSEResultadosExtractor().run()
+    print("    Resultados eleitorais:", carregar_resultados(engine), f"| extraídos: {len(resultados)}")
+
+
+def _load_fotos():
+    """Baixa e normaliza (400x500, WebP) a foto de cada parlamentar; incremental (foto em dia não é baixada de novo)."""
+    from etl.utils.bootstrap import ensure_backend_on_path
+
+    ensure_backend_on_path()
+    from app.core.database import engine
+
+    from etl.pipelines.fotos_loader import carregar as carregar_fotos
+    from etl.pipelines.fotos_loader import falhas_demais
+
+    contagem = carregar_fotos(engine)
+    print("    Fotos:", contagem)
+    if falhas_demais(contagem):
+        raise RuntimeError(
+            f"fotos: falhas demais ({contagem['falhas']} de {contagem['gravadas'] + contagem['falhas']})"
+        )
+
+
 def _load_presenca():
     from etl.utils.bootstrap import ensure_backend_on_path
 
@@ -410,6 +493,17 @@ def montar_parser() -> argparse.ArgumentParser:
         ("camara-historico", "Histórico de mandatos dos deputados (posse, licença, suplência, partido) desde 1995"),
         ("load-db", "Carga e upsert no PostgreSQL"),
         ("load-presenca", "Carga de presença oficial (leg.presenca) no PostgreSQL"),
+        ("load-agenda", "Agenda e pauta do Plenário (Câmara e Senado): extrai e grava em leg.sessao_plenario"),
+        ("load-licitacoes", "Licitações abertas da Câmara e do Senado (PNCP): extrai e grava em leg.licitacao"),
+        (
+            "load-receitas",
+            "Receitas realizadas da União por mês e origem (Portal da Transparência): extrai e grava em eco.receita_federal_mensal",
+        ),
+        ("load-fotos", "Foto normalizada (400x500, WebP) de cada parlamentar: baixa e grava em core.foto_normalizada"),
+        (
+            "load-resultados",
+            "Resultado das candidaturas federais e de governador (TSE): extrai e grava em core.resultado_eleitoral",
+        ),
         ("load-economia", "Carga das séries econômicas, mandatos, composição, PNAD (eco/leg) e finanças (fin)"),
         (
             "processos",
@@ -451,8 +545,8 @@ def montar_parser() -> argparse.ArgumentParser:
     p.add_argument(
         "--ceap-ano-inicio",
         type=int,
-        default=2019,
-        help="Ano inicial do CEAP/emendas (padrão: 2019, o mesmo da atualização diária; outro valor faz a atualização diária recusar a carga como encolhimento)",
+        default=2009,
+        help="Ano inicial do CEAP/emendas (padrão: 2009, o mesmo da atualização diária; outro valor faz a atualização diária recusar a carga como encolhimento)",
     )
     p.add_argument(
         "--presenca-max-paginas",
@@ -505,6 +599,11 @@ def construir_etapas(args: argparse.Namespace) -> List[Etapa]:
         "camara_historico",
         "load_db",
         "load_presenca",
+        "load_agenda",
+        "load_licitacoes",
+        "load_receitas",
+        "load_resultados",
+        "load_fotos",
         "load_economia",
         "processos",
     ]
@@ -583,6 +682,13 @@ def construir_etapas(args: argparse.Namespace) -> List[Etapa]:
             "Carga de presença oficial (leg.presenca)",
             _load_presenca,
             depende_de_extracao=True,
+            grava_banco=True,
+        ),
+        Etapa("load_agenda", "Agenda e pauta do Plenário (leg.sessao_plenario)", _load_agenda, grava_banco=True),
+        Etapa(
+            "load_licitacoes",
+            "Licitações abertas da Câmara e do Senado (leg.licitacao)",
+            _load_licitacoes,
             grava_banco=True,
         ),
         Etapa("processos", "Processos judiciais (DataJud)", _processos),
@@ -706,6 +812,11 @@ def main(argv: Optional[List[str]] = None) -> int:
             "camara_historico",
             "load_db",
             "load_presenca",
+            "load_agenda",
+            "load_licitacoes",
+            "load_receitas",
+            "load_resultados",
+            "load_fotos",
             "load_economia",
             "processos",
         ]

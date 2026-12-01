@@ -27,6 +27,7 @@ Uso:
 
 import argparse
 import copy
+import functools
 import io
 import json
 import logging
@@ -60,9 +61,9 @@ logger = logging.getLogger("CeapEmendasSync")
 CEAP_OUTPUT = CEAP_ARQUIVO  # nome histórico: a partir de 2027 o arquivo também terá dados de 2027; o loader lê o mesmo
 EMENDAS_OUTPUT = EMENDAS_ARQUIVO
 ANO_INICIAL_CEAP = 2008  # início da publicação aberta da CEAP
-ANO_INICIAL_ARQUIVO = 2019  # início dos arquivos processados (`run_etl --ceap-ano-inicio` e a atualização diária)
+ANO_INICIAL_ARQUIVO = 2009  # início dos arquivos processados (`run_etl --ceap-ano-inicio` e a atualização diária): a CEAP publicada desde 2009
 TOP_FORNECEDORES = 15
-FONTE_CEAP_CAMARA = "Câmara dos Deputados — Cota Parlamentar (CSV oficial)"
+FONTE_CEAP_CAMARA = "Câmara dos Deputados — Cota Parlamentar (CSV oficial e API de Dados Abertos)"
 FONTE_CEAP_SENADO = "Senado Federal — CEAPS (API de Dados Abertos Administrativos)"
 CARGOS = frozenset({"DEPUTADO_FEDERAL", "SENADOR"})
 CASA_DO_CARGO = {"DEPUTADO_FEDERAL": "camara", "SENADOR": "senado"}
@@ -86,7 +87,21 @@ CAMARA_OBRIGATORIAS = CAMARA_COLS - {"sgUF", "sgPartido", "numMes"}
 # ── Política de rede e de cache ───────────────────────────────────────────────────────────────────────────────────────
 # Suba VERSAO_DO_CACHE a cada mudança no formato do cache ou na regra de agregação (`CeapAccumulator.add`, `para_json`,
 # `mesclar`, colunas lidas): os anos fechados em cache carregariam a regra antiga para sempre. Um teste trava o formato.
-VERSAO_DO_CACHE = 3
+VERSAO_DO_CACHE = 5
+# O CSV anual da Câmara não traz "PASSAGEM AÉREA - SIGEPA" desde 2019; esses lançamentos só existem na API de Dados Abertos
+# (por deputado). Sem eles a cota de quem voa pelo SIGEPA sai subestimada (um deputado com R$ 125 mil de passagens em 2026 e
+# R$ 259 mil em 2022 aparecia sem nenhuma). A API devolve também as demais despesas, com o sinal do `valorLiquido` invertido,
+# então só as linhas do tipo SIGEPA são lidas dela; o resto vem do CSV. Antes de 2019 a API não tem SIGEPA. Para anos de
+# legislaturas anteriores a API só responde com `idLegislatura` (sem ele, devolve vazio), e o mês de janeiro do ano da posse
+# ainda é da legislatura anterior: nesses anos as duas legislaturas são lidas e o lançamento repetido conta uma vez.
+ANO_INICIAL_SIGEPA_NA_API = 2019
+LEGISLATURA_DE_2023 = 57
+TIPO_SIGEPA = "PASSAGEM AÉREA - SIGEPA"
+ITENS_POR_PAGINA_DA_API = 100
+URL_DESPESAS_DA_API = (
+    "https://dadosabertos.camara.leg.br/api/v2/deputados/{ident}/despesas"
+    "?idLegislatura={legislatura}&ano={ano}&itens={itens}&pagina={pagina}&ordem=ASC&ordenarPor=mes"
+)
 PASTA_DO_CACHE = "ceap_por_ano"
 VALIDADE_DO_CACHE_DIAS = 90  # um ano fechado é baixado de novo depois disso (estornos e correções tardias)
 # A Câmara responde 429 (Too Many Requests) a vários CSVs anuais seguidos (visto com 7 downloads em 30 s). O Senado
@@ -267,6 +282,13 @@ class CeapAccumulator:
     def cargos(self) -> Set[str]:
         return {cargo for cargo, _ in self._dados}
 
+    def identificadores(self, cargo: str) -> List[Any]:
+        """Identificadores oficiais (sem os registros ligados só por nome) dos parlamentares do cargo, em ordem."""
+        return sorted(ident for c, ident in self._dados if c == cargo and isinstance(ident, int))
+
+    def nome_de(self, cargo: str, ident: Any) -> str:
+        return str(self._dados[(cargo, ident)]["nome"])
+
     def add(
         self,
         cargo: str,
@@ -426,10 +448,100 @@ def _extrair_por_ano(
     return total, falhas
 
 
+def legislaturas_do_ano(ano: int) -> List[int]:
+    """Legislaturas cujos lançamentos caem no ano: a do ano e, no ano da posse (a legislatura vai de fevereiro a janeiro), a anterior."""
+    legislatura = LEGISLATURA_DE_2023 + (ano - 2023) // 4
+    return [legislatura - 1, legislatura] if (ano - 2023) % 4 == 0 else [legislatura]
+
+
+def _sigepa_de_uma_legislatura(http: HttpClient, ident: int, ano: int, legislatura: int) -> List[Dict[str, Any]]:
+    achados: List[Dict[str, Any]] = []
+    pagina = 1
+    while True:
+        dados = http.get_json(
+            URL_DESPESAS_DA_API.format(
+                ident=ident, ano=ano, legislatura=legislatura, itens=ITENS_POR_PAGINA_DA_API, pagina=pagina
+            )
+        )
+        itens = dados.get("dados") if isinstance(dados, dict) else None
+        if not isinstance(itens, list):
+            raise ValueError(f"resposta da API sem a lista de despesas do deputado {ident}")
+        achados += [
+            i for i in itens if isinstance(i, dict) and str(i.get("tipoDespesa") or "").strip().upper() == TIPO_SIGEPA
+        ]
+        tem_proxima = any(isinstance(link, dict) and link.get("rel") == "next" for link in dados.get("links") or [])
+        if not tem_proxima or len(itens) < ITENS_POR_PAGINA_DA_API:
+            return achados
+        pagina += 1
+
+
+def _sigepa_do_deputado(http: HttpClient, ident: int, ano: int) -> List[Dict[str, Any]]:
+    """Os lançamentos "PASSAGEM AÉREA - SIGEPA" do deputado no ano (todas as páginas e legislaturas do ano), sem repetir documento."""
+    vistos: Set[Any] = set()
+    achados: List[Dict[str, Any]] = []
+    for legislatura in legislaturas_do_ano(ano):
+        for item in _sigepa_de_uma_legislatura(http, ident, ano, legislatura):
+            codigo = item.get("codDocumento")
+            if codigo is not None and codigo in vistos:
+                continue
+            vistos.add(codigo)
+            achados.append(item)
+    return achados
+
+
+def _acrescentar_sigepa(http: HttpClient, ano: int, acc: CeapAccumulator) -> int:
+    """
+    Soma ao acumulador do ano as passagens SIGEPA dos deputados que têm lançamento no CSV do ano. Quem falha numa
+    primeira passada é tentado de novo no fim; falha que continua aborta o ano (total subestimado não é gravado). Devolve
+    quantos lançamentos vieram sem valor numérico.
+    """
+    invalidas = 0
+    pendentes: List[int] = []
+    for ident in acc.identificadores("DEPUTADO_FEDERAL"):
+        try:
+            itens = _sigepa_do_deputado(http, ident, ano)
+        except ERROS_DA_EXTRACAO:
+            pendentes.append(ident)
+            continue
+        invalidas += _somar_sigepa(acc, ident, ano, itens)
+    for ident in pendentes:  # segunda e última tentativa; a exceção sobe e o ano falha inteiro
+        invalidas += _somar_sigepa(acc, ident, ano, _sigepa_do_deputado(http, ident, ano))
+    return invalidas
+
+
+def _somar_sigepa(acc: CeapAccumulator, ident: int, ano: int, itens: List[Dict[str, Any]]) -> int:
+    invalidas = 0
+    nome = acc.nome_de("DEPUTADO_FEDERAL", ident)
+    for item in itens:
+        valor = _num(item.get("valorLiquido"))
+        if valor is None:
+            invalidas += 1
+            continue
+        acc.add(
+            "DEPUTADO_FEDERAL",
+            ident,
+            nome,
+            ano,
+            _inteiro_da_fonte(item.get("mes")),
+            TIPO_SIGEPA,
+            texto(item.get("nomeFornecedor")) or "Não informado",
+            texto(item.get("cnpjCpfFornecedor")),
+            valor,
+        )
+    return invalidas
+
+
 def extract_camara_ceap(
-    http: HttpClient, anos: Iterable[int], acc: CeapAccumulator, ausentes: Optional[List[int]] = None
+    http: HttpClient,
+    anos: Iterable[int],
+    acc: CeapAccumulator,
+    ausentes: Optional[List[int]] = None,
+    com_sigepa: bool = False,
 ) -> Tuple[int, List[int]]:
-    """Baixa o CSV anual da Câmara. Devolve (registros, anos_com_falha); ver `_extrair_por_ano`."""
+    """
+    Baixa o CSV anual da Câmara. Devolve (registros, anos_com_falha); ver `_extrair_por_ano`. Com `com_sigepa`, a partir
+    de `ANO_INICIAL_SIGEPA_NA_API` acrescenta as passagens SIGEPA, que só a API publica.
+    """
 
     def ler_ano(ano: int, parcial: CeapAccumulator) -> Tuple[int, int]:
         conteudo = http.get_bytes(f"https://www.camara.leg.br/cotas/Ano-{ano}.csv.zip", max_bytes=TETO_DO_DOWNLOAD)
@@ -468,6 +580,8 @@ def extract_camara_ceap(
                 texto(row.get("txtCNPJCPF")),
                 valor,
             )
+        if com_sigepa and ano >= ANO_INICIAL_SIGEPA_NA_API:
+            invalidas += _acrescentar_sigepa(http, ano, parcial)
         return len(df), invalidas
 
     return _extrair_por_ano("Câmara", anos, acc, ausentes, ler_ano)
@@ -741,7 +855,10 @@ def _sincronizar_ceap(
     no_arquivo = anos_publicados_no_arquivo(PROCESSED_DATA_DIR / CEAP_OUTPUT)
     ja_publicados = {casa: no_arquivo[casa] | (anos_publicados or {}).get(casa, set()) for casa in CASAS_DO_CONGRESSO}
     por_casa = {}
-    for casa, extrator in (("camara", extract_camara_ceap), ("senado", extract_senado_ceaps)):
+    for casa, extrator in (
+        ("camara", functools.partial(extract_camara_ceap, com_sigepa=True)),
+        ("senado", extract_senado_ceaps),
+    ):
         por_casa[casa] = _extrair_anos(
             http,
             anos,

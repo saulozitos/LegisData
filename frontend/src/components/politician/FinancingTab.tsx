@@ -78,6 +78,12 @@ export default function FinancingTab({ dossier }: FinancingTabProps) {
                         Resumo da eleição mais recente; também há doações registradas de {outrasEleicoes.join(", ")}.
                       </span>
                     ) : null}
+                    {dossier.financiamento_campanha?.total_todas_as_campanhas != null && outrasEleicoes.length > 0 ? (
+                      <span className="text-[10px] text-slate-300 mt-1 block" data-testid="total-todas-as-campanhas">
+                        Somando as {outrasEleicoes.length + 1} campanhas federais:{" "}
+                        {fmtReais(dossier.financiamento_campanha.total_todas_as_campanhas)}.
+                      </span>
+                    ) : null}
                   </div>
 
                   <div className="bg-slate-950/70 border border-slate-800 rounded-xl p-3.5">

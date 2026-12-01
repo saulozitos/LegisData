@@ -165,7 +165,7 @@ def test_composicao_nao_roda_se_os_mandatos_presidenciais_falharam(monkeypatch):
 def test_o_ano_inicial_do_ceap_no_cli_e_o_mesmo_da_atualizacao_diaria():
     from etl.pipelines.sync_ceap_emendas import ANO_INICIAL_ARQUIVO
 
-    assert args().ceap_ano_inicio == ANO_INICIAL_ARQUIVO == 2019
+    assert args().ceap_ano_inicio == ANO_INICIAL_ARQUIVO == 2009
 
 
 def test_etapa_ceap_falha_quando_alguma_fonte_nao_foi_gravada_e_passa_quando_foram_as_duas(monkeypatch):
@@ -173,7 +173,7 @@ def test_etapa_ceap_falha_quando_alguma_fonte_nao_foi_gravada_e_passa_quando_for
 
     monkeypatch.setattr(cli, "_anos_ja_carregados_ou_none", lambda: None)
     monkeypatch.setattr(sync, "run", lambda ano_inicio, **kw: {"ceap_gravado": True, "emendas_gravado": True})
-    assert cli._ceap_emendas(2019) == {"ceap_gravado": True, "emendas_gravado": True}
+    assert cli._ceap_emendas(2009) == {"ceap_gravado": True, "emendas_gravado": True}
     for falha in ("ceap_gravado", "emendas_gravado"):
         monkeypatch.setattr(
             sync,
@@ -181,7 +181,7 @@ def test_etapa_ceap_falha_quando_alguma_fonte_nao_foi_gravada_e_passa_quando_for
             lambda ano_inicio, falha=falha, **kw: {"ceap_gravado": True, "emendas_gravado": True, falha: False},
         )
         with pytest.raises(RuntimeError, match="não gravadas"):
-            cli._ceap_emendas(2019)
+            cli._ceap_emendas(2009)
 
 
 def test_recarregar_ceap_emendas_chega_ate_a_carga(monkeypatch):
@@ -239,7 +239,7 @@ def test_a_extracao_manual_usa_o_cache_por_ano_e_os_anos_ja_carregados(monkeypat
         lambda **kw: chamadas.update(kw) or {"ceap_gravado": True, "emendas_gravado": True},
     )
     monkeypatch.setattr(cli, "_anos_ja_carregados_ou_none", lambda: {"camara": {2026}, "senado": set()})
-    cli._ceap_emendas(2019)
+    cli._ceap_emendas(2009)
     assert chamadas["cache_dir"].name == "ceap_por_ano" and chamadas["anos_publicados"] == {
         "camara": {2026},
         "senado": set(),
@@ -276,10 +276,10 @@ def test_no_cache_na_extracao_manual_baixa_de_novo_sem_perder_o_cache(monkeypatc
         lambda **kw: chamadas.update(kw) or {"ceap_gravado": True, "emendas_gravado": True},
     )
     monkeypatch.setattr(cli, "_anos_ja_carregados_ou_none", lambda: None)
-    cli._ceap_emendas(2019, usar_cache=False)
+    cli._ceap_emendas(2009, usar_cache=False)
     # baixa tudo de novo, mas mantém a escrita do cache e a reserva do cache vencido
     assert chamadas["ignorar_cache"] is True and chamadas["cache_dir"] is not None
-    cli._ceap_emendas(2019)
+    cli._ceap_emendas(2009)
     assert chamadas["ignorar_cache"] is False
 
 

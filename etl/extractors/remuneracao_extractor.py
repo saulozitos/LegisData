@@ -10,7 +10,10 @@ Fonte: https://www.camara.leg.br/deputados/{id}/remuneracao?ano={ano}
     (líquido). Nos demais meses o líquido NÃO é coletado e permanece `null`.
 
 Senado Federal: o portal de transparência só oferece consulta em HTML (por servidor/mês), sem arquivo estruturado
-nem API estável. Por isso não há extrator do Senado: a remuneração de senadores fica `null` (lacuna documentada).
+nem API estável. Por isso não há extrator do Senado. O subsídio de senador é o mesmo de deputado (mesmo decreto
+legislativo), e a carga (`financas_loader.subsidio_dos_senadores`) grava, para cada mês de mandato, o valor pago em folha
+cheia pela Câmara naquele mês, com a fonte LEGISLACAO: é o subsídio fixado em lei, não a folha individual do senador
+(líquido e descontos continuam sem dado).
 """
 
 import logging

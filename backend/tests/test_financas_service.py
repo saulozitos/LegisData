@@ -245,6 +245,40 @@ def test_remuneracao_devolve_so_os_ultimos_12_meses_do_mais_recente_para_o_mais_
     )
 
 
+def _folhas_cheias(db, ano, mes, valor, quantas):
+    for i in range(quantas):
+        outra = db.execute(
+            text("INSERT INTO core.pessoa (nome_exibicao) VALUES (:n) RETURNING id"), {"n": f"Colega {ano}{mes}{i}"}
+        ).scalar_one()
+        inserir_fin(db, "remuneracao", pessoa_id=outra, ano=ano, mes=mes, salario_bruto=valor)
+
+
+def test_salario_atual_de_mes_parcial_vale_o_subsidio_integral_do_mes(db, pessoa):
+    # saiu no meio de setembro: a folha dele veio proporcional, mas o salário é o pago em folha cheia aos colegas
+    inserir_fin(db, "remuneracao", pessoa_id=pessoa, ano=2026, mes=9, salario_bruto=6182.16)
+    _folhas_cheias(db, 2026, 9, 46366.19, fs.MINIMO_DE_FOLHAS_PARA_O_SUBSIDIO_CHEIO)
+    db.commit()
+    resumo = fs.remuneracao(db, [pessoa])
+    assert resumo["bruto_atual"] == 46366.19
+    assert resumo["historico"][0]["salario_bruto"] == 6182.16  # o histórico mês a mês continua com o valor real
+
+
+def test_salario_atual_sem_folhas_suficientes_no_mes_fica_com_o_valor_registrado(db, pessoa):
+    inserir_fin(db, "remuneracao", pessoa_id=pessoa, ano=2026, mes=9, salario_bruto=6182.16)
+    _folhas_cheias(
+        db, 2026, 9, 46366.19, fs.MINIMO_DE_FOLHAS_PARA_O_SUBSIDIO_CHEIO - 2
+    )  # com a dele, uma a menos que o mínimo
+    db.commit()
+    assert fs.remuneracao(db, [pessoa])["bruto_atual"] == 6182.16  # sem referência confiável, nada é inferido
+
+
+def test_salario_atual_de_quem_recebeu_mais_que_o_subsidio_nao_e_rebaixado(db, pessoa):
+    inserir_fin(db, "remuneracao", pessoa_id=pessoa, ano=2026, mes=9, salario_bruto=50000)
+    _folhas_cheias(db, 2026, 9, 46366.19, fs.MINIMO_DE_FOLHAS_PARA_O_SUBSIDIO_CHEIO)
+    db.commit()
+    assert fs.remuneracao(db, [pessoa])["bruto_atual"] == 50000.0
+
+
 def _doacao(nome, valor, ano=2022, doc=None, tipo=None, id_="1", agregado=False, qtd=1):
     return {
         "id": id_,
@@ -268,6 +302,8 @@ def test_resumo_das_doacoes_soma_tudo_mas_lista_so_os_cinco_maiores_com_a_partic
         "ano_eleicao": None,
         "eleicoes_disponiveis": [],
         "total_arrecadado": None,  # sem doação o total é desconhecido, não zero
+        "total_todas_as_campanhas": None,
+        "total_por_eleicao": {},
         "total_doadores": None,
         "demais_doadores": None,
         "top_doadores": [],
@@ -282,6 +318,9 @@ def test_resumo_das_doacoes_so_considera_a_campanha_mais_recente():
     assert resumo["ano_eleicao"] == 2022 and resumo["total_arrecadado"] == 150.0 and resumo["total_doadores"] == 2
     assert [d["nome_doador"] for d in resumo["todas_doacoes"]] == ["Novo", "Outro"]
     assert [d["nome_doador"] for d in resumo["top_doadores"]] == ["Novo", "Outro"]
+    # o acumulado de todas as campanhas vai à parte e não muda o total da campanha escolhida
+    assert resumo["total_todas_as_campanhas"] == 1050.0
+    assert resumo["total_por_eleicao"] == {"2022": 150.0, "2018": 900.0}
 
 
 def test_resumo_das_doacoes_conta_doador_distinto_e_soma_os_recibos_dele():

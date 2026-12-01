@@ -160,7 +160,7 @@ def test_arquivo_versionado_nao_tem_cpf_valido(arquivo):
 @pytest.mark.skipif(not ARQUIVOS, reason="git indisponível")
 def test_a_varredura_cobre_os_arquivos_processados_e_os_testes():
     nomes = {p.relative_to(RAIZ).as_posix() for p in ARQUIVOS}
-    assert "etl/data/processed/despesas_ceap_2019_2026.json" in nomes
+    assert "etl/data/processed/despesas_ceap_2009_2026.json" in nomes
     assert "etl/data/processed/tse_doacoes_campanha.json" in nomes
     assert any(n.endswith(".json.gz") for n in nomes) and "docs/DEPLOY_AUTOMATICO.md" in nomes
     assert any(n.startswith("frontend/") for n in nomes) and not any(Path(n).name in LOCKFILES for n in nomes)

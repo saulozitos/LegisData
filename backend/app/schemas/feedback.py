@@ -3,12 +3,15 @@ from typing import Literal, Optional
 from pydantic import BaseModel, Field
 
 AlvoTipo = Literal["POLITICO", "VOTACAO", "PROPOSICAO", "PARTIDO", "PAINEL", "CLASSIFICACAO", "OUTRO"]
+Natureza = Literal["ERRO", "DIREITO_DE_RESPOSTA"]
 
 
 class RelatoDeErro(BaseModel):
     """O que a pessoa viu de errado e onde: sempre ligado ao parlamentar, à matéria ou ao painel consultado."""
 
     alvo_tipo: AlvoTipo
+    # "ERRO" é o relato de informação incorreta; "DIREITO_DE_RESPOSTA" pede a versão da pessoa citada (exige contato)
+    natureza: Natureza = "ERRO"
     alvo_id: Optional[str] = Field(default=None, max_length=100)
     alvo_rotulo: Optional[str] = Field(default=None, max_length=200)
     secao: Optional[str] = Field(default=None, max_length=100)

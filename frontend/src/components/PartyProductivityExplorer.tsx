@@ -1,6 +1,8 @@
 "use client";
 
 import React, { useState, useMemo } from "react";
+import FiltroDoMandato from "@/components/FiltroDoMandato";
+import { useMandatoGlobal } from "@/lib/mandatoGlobal";
 import {
   Search,
   BarChart3,
@@ -117,7 +119,16 @@ export default function PartyProductivityExplorer({
   onOpenCatalog,
 }: PartyProductivityExplorerProps) {
   // Filtros
-  const [selectedAno, setSelectedAno] = useState<number>(2026);
+  // O governo escolhido na linha do tempo define os anos do ranking (padrão: o último) e o período da evolução
+  const mandato = useMandatoGlobal();
+  const anosDoRanking = useMemo(() => {
+    if (!mandato.id || !mandato.anoInicio || !mandato.anoFim) return [2026, 2025, 2024, 2023];
+    const anos: number[] = [];
+    for (let a = mandato.anoFim; a >= mandato.anoInicio; a--) anos.push(a);
+    return anos;
+  }, [mandato]);
+  const [anoEscolhido, setSelectedAno] = useState<number | null>(null);
+  const selectedAno = anoEscolhido !== null && anosDoRanking.includes(anoEscolhido) ? anoEscolhido : anosDoRanking[0];
   const [selectedCasa, setSelectedCasa] = useState<string>("ALL");
   const [selectedBloco, setSelectedBloco] = useState<string>("ALL");
   const [selectedEspectro, setSelectedEspectro] = useState<string>("ALL");
@@ -247,6 +258,7 @@ export default function PartyProductivityExplorer({
 
   return (
     <div className="space-y-8" id="party-productivity-explorer">
+      <FiltroDoMandato nota="O ranking usa o último ano desse governo (troque o ano abaixo) e a evolução cobre todos os seus anos." />
       {/* ─── CABEÇALHO HERO COM RESUMO EXECUTIVO ─── */}
       <div className="relative rounded-3xl bg-gradient-to-br from-slate-900/90 via-slate-900/60 to-violet-950/40 border border-slate-800/80 p-6 md:p-8 backdrop-blur-xl shadow-2xl overflow-hidden">
         <div className="absolute top-0 right-0 w-96 h-96 bg-violet-600/10 rounded-full blur-3xl pointer-events-none -mr-20 -mt-20" />
@@ -532,10 +544,12 @@ export default function PartyProductivityExplorer({
                 onChange={(e) => setSelectedAno(Number(e.target.value))}
                 className="bg-transparent text-slate-200 font-semibold focus:outline-none cursor-pointer"
               >
-                <option value={2026} className="bg-slate-900">2026 (Atual)</option>
-                <option value={2025} className="bg-slate-900">2025</option>
-                <option value={2024} className="bg-slate-900">2024</option>
-                <option value={2023} className="bg-slate-900">2023</option>
+                {anosDoRanking.map((ano) => (
+                  <option key={ano} value={ano} className="bg-slate-900">
+                    {ano}
+                    {ano === 2026 ? " (Atual)" : ""}
+                  </option>
+                ))}
               </select>
             </div>
           </div>
@@ -579,7 +593,7 @@ export default function PartyProductivityExplorer({
         </div>
       )}
 
-      {activeView === "evolucao" && <PartyEvolutionChart casa={selectedCasa} />}
+      {activeView === "evolucao" && <PartyEvolutionChart casa={selectedCasa} anoInicio={mandato.anoInicio} anoFim={mandato.anoFim} />}
 
       {!loading && !error && activeView === "tabela" && (
         <div className="space-y-4">

@@ -31,6 +31,8 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
-    op.execute("DELETE FROM eco.observacao WHERE serie_id IN (SELECT id FROM eco.serie WHERE codigo = 'SUBSIDIO_PARLAMENTAR')")
+    op.execute(
+        "DELETE FROM eco.observacao WHERE serie_id IN (SELECT id FROM eco.serie WHERE codigo = 'SUBSIDIO_PARLAMENTAR')"
+    )
     op.execute("DELETE FROM eco.serie WHERE codigo = 'SUBSIDIO_PARLAMENTAR'")
     op.execute("DELETE FROM etl.fonte WHERE codigo = 'LEGISLACAO'")

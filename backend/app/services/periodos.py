@@ -5,6 +5,7 @@ from datetime import date, timedelta
 from typing import Any, List, Optional, Tuple
 
 from app.core.data_files import FIRST_SERIES_YEAR
+from app.core.errors import ErroDeDominio
 
 # Decisão D8: toda a janela de dados começa em 1995-01-01 (a restrição de `eco.observacao` e o loader usam o mesmo ano).
 PRIMEIRO_ANO = FIRST_SERIES_YEAR
@@ -12,6 +13,16 @@ PRIMEIRO_ANO = FIRST_SERIES_YEAR
 SLUG_MANDATO = re.compile(r"^[a-z0-9-]{1,60}$")
 
 Serie = List[Tuple[date, float]]
+
+
+def limites_dos_anos(ano_inicio: Optional[int], ano_fim: Optional[int]) -> Tuple[Optional[date], Optional[date]]:
+    """Datas inclusivas (1º de janeiro do ano inicial, 31 de dezembro do final) para filtrar por período; sem ano, sem limite."""
+    if ano_inicio is not None and ano_fim is not None and ano_inicio > ano_fim:
+        raise ErroDeDominio(422, "O ano inicial não pode ser maior que o final.")
+    return (
+        date(ano_inicio, 1, 1) if ano_inicio is not None else None,
+        date(ano_fim, 12, 31) if ano_fim is not None else None,
+    )
 
 
 def nome_do_mandato(nome: str, rotulo: Optional[str]) -> str:

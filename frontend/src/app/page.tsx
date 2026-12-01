@@ -14,6 +14,8 @@ import { atualizarUrl } from "@/lib/compartilhar";
 import { useSearchParams } from "next/navigation";
 import { useApi } from "@/hooks/useApi";
 import { isActiveMandate, isActiveStatus, toMandateRange } from "@/lib/mandate";
+import { MandatoGlobalContext, chaveDoMandato, mandatoDoIntervalo, periodoDoMandato } from "@/lib/mandatoGlobal";
+import FiltroDoMandato from "@/components/FiltroDoMandato";
 import {
   getPresidentes,
   getMandatesPerformance,
@@ -93,6 +95,14 @@ const TABS: Array<{ id: TabType; label: string; icon: LucideIcon; active: string
   { id: "raiox", label: "Raio-X do Político", icon: Scan, active: "bg-cyan-400 text-slate-950 shadow-md shadow-cyan-400/20" },
 ];
 
+/** O que cada painel faz com o governo escolhido na linha do tempo, quando ele não recorta tudo. */
+const NOTA_DO_PAINEL: Partial<Record<TabType, string>> = {
+  partidos: "O catálogo de partidos é o cadastro atual do TSE; a bancada de cada partido nesse governo está em Composição de Governo.",
+  fidelidade: "Este painel mostra o retrato de hoje (parlamentares em exercício e as trocas de partido de toda a carreira).",
+  raiox: "O dossiê cobre a carreira inteira do parlamentar, não só este governo.",
+  legislativo: "A lista cobre as proposições apresentadas nesse período.",
+};
+
 /** Aba pedida pelo link; ?politico= e ?q= levam à aba deles quando o link não diz a aba. */
 function abaInicial(parametros: URLSearchParams | null): TabType {
   const aba = parametros?.get("aba");
@@ -168,11 +178,13 @@ function Dashboard() {
     return presidents.map((p) => toMandateRange(p, currentYear));
   }, [presidents]);
   const selectedRange = mandateRanges.find((m) => m.id === globalMandate) ?? null;
+  // Todo painel que depende de período lê o mandato daqui (contexto), em vez de receber o intervalo por propriedade
+  const mandatoGlobal = useMemo(() => mandatoDoIntervalo(selectedRange), [selectedRange]);
 
   // Dados sob demanda por aba
   const propositionsQuery = useApi(
-    "dashboard-propositions",
-    (signal) => getLegislativePropositions(signal),
+    `dashboard-propositions:${chaveDoMandato(mandatoGlobal)}`,
+    (signal) => getLegislativePropositions(signal, periodoDoMandato(mandatoGlobal)),
     activeTab === "legislativo"
   );
   const fidelityQuery = useApi("dashboard-party-fidelity", (signal) => getPartyFidelity(signal), activeTab === "fidelidade");
@@ -260,6 +272,7 @@ function Dashboard() {
             </div>
 
             {/* Conteúdo Dinâmico por Aba */}
+            <MandatoGlobalContext.Provider value={mandatoGlobal}>
             <div role="tabpanel" id="dashboard-tabpanel" aria-labelledby={`dashboard-tab-${activeTab}`}>
               {needsMandate && !effectiveMandateId && (
                 <EmptyState
@@ -321,6 +334,10 @@ function Dashboard() {
                     onSelectPolitician={openPolitician}
                   />
                 </section>
+              )}
+
+              {(activeTab === "partidos" || activeTab === "fidelidade" || activeTab === "raiox" || activeTab === "legislativo") && (
+                <FiltroDoMandato nota={NOTA_DO_PAINEL[activeTab]} />
               )}
 
               {activeTab === "partidos" && (
@@ -421,6 +438,7 @@ function Dashboard() {
                 </section>
               )}
             </div>
+            </MandatoGlobalContext.Provider>
           </>
         )}
 

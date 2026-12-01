@@ -3,6 +3,7 @@ import { render, screen, fireEvent, waitFor, within } from '@testing-library/rea
 import { describe, it, vi, expect, beforeEach } from 'vitest';
 import VotingCalendarPanel from './VotingCalendarPanel';
 import * as api from '@/services/api';
+import { MandatoGlobalContext } from '@/lib/mandatoGlobal';
 
 vi.mock('@/services/api', () => ({ getVotingCalendar: vi.fn() }));
 vi.mock('@/components/propositions/PropositionVoteModal', () => ({
@@ -151,5 +152,19 @@ describe('VotingCalendarPanel', () => {
     expect(screen.getByTestId('PropositionVoteModal')).toHaveAttribute('data-prop', 'pa');
     fireEvent.click(screen.getByText('Fechar Modal'));
     expect(screen.queryByTestId('PropositionVoteModal')).not.toBeInTheDocument();
+  });
+
+  it('com um governo escolhido, abre no último ano dele e só oferece os anos dele', async () => {
+    getCalendar.mockResolvedValue(calendar(2026));
+    render(
+      <MandatoGlobalContext.Provider value={{ id: 'lula-2023', rotulo: 'Lula 3', anoInicio: 2023, anoFim: 2026 }}>
+        <VotingCalendarPanel />
+      </MandatoGlobalContext.Provider>
+    );
+    await screen.findByText(/O Congresso votou em 2 dias/);
+    expect(getCalendar).toHaveBeenCalledWith(2026, expect.anything());
+    const anos = within(screen.getByLabelText('Selecionar ano do calendário')).getAllByRole('option');
+    expect(anos.map((o) => Number(o.getAttribute('value')))).toEqual([2026, 2025, 2024, 2023]);
+    expect(screen.getByRole('status')).toHaveTextContent('Período do governo Lula 3');
   });
 });

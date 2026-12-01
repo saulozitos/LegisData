@@ -299,6 +299,29 @@ def emendas_detalhadas(db: Session, pessoas: Sequence[int]) -> Dict[str, Any]:
 
 
 # ── Remuneração ──────────────────────────────────────────────────────────────────────────────────────────────────────
+MINIMO_DE_FOLHAS_PARA_O_SUBSIDIO_CHEIO = 20
+
+
+def _subsidio_mensal(db: Session, historico: List[Dict[str, Any]]) -> Optional[float]:
+    """
+    O salário mensal do registro mais recente. Mês de posse ou de saída no meio do mês vem proporcional aos dias em
+    exercício (R$ 6 mil de quem ficou 4 dias), e isso não é o salário: nesse caso vale o subsídio integral do mês, o
+    valor pago em folha cheia à maioria dos parlamentares (o mais comum entre as folhas do mês, com ao menos
+    `MINIMO_DE_FOLHAS_PARA_O_SUBSIDIO_CHEIO` delas). Sem folhas suficientes no mês, fica o valor registrado.
+    """
+    if not historico:
+        return None
+    registrado = float(historico[0]["salario_bruto"])
+    cheio = db.execute(
+        text(
+            "SELECT mode() WITHIN GROUP (ORDER BY salario_bruto) FROM fin.remuneracao WHERE ano = :a AND mes = :m "
+            "HAVING count(*) >= :minimo"
+        ),
+        {"a": historico[0]["ano"], "m": historico[0]["mes"], "minimo": MINIMO_DE_FOLHAS_PARA_O_SUBSIDIO_CHEIO},
+    ).scalar()
+    return max(registrado, float(cheio)) if cheio is not None else registrado
+
+
 def remuneracao(db: Session, pessoas: Sequence[int]) -> Dict[str, Any]:
     """
     Os 12 registros mais recentes (12 meses COM remuneração, não 12 meses do calendário: lacunas de mandato entram como
@@ -371,7 +394,7 @@ def remuneracao(db: Session, pessoas: Sequence[int]) -> Dict[str, Any]:
         "total_ceap_ano": total_ceap_ano,
         "total_beneficios_ano": total_beneficios_ano,
         "media_ceap": media_ceap,
-        "bruto_atual": historico[0]["salario_bruto"] if historico else None,
+        "bruto_atual": _subsidio_mensal(db, historico),
         "liquido_atual": historico[0]["salario_liquido"] if historico else None,
         "acumulado": acumulado,
     }
@@ -573,6 +596,8 @@ def resumo_das_doacoes(doacoes: Sequence[Dict[str, Any]], ano_eleicao: Optional[
             "ano_eleicao": None,
             "eleicoes_disponiveis": [],
             "total_arrecadado": None,  # sem doação registrada o total é desconhecido, não zero
+            "total_todas_as_campanhas": None,
+            "total_por_eleicao": {},
             "total_doadores": None,
             "demais_doadores": None,
             "top_doadores": [],
@@ -581,6 +606,11 @@ def resumo_das_doacoes(doacoes: Sequence[Dict[str, Any]], ano_eleicao: Optional[
     ano = ano_eleicao if ano_eleicao is not None else eleicoes[0]
     if ano not in eleicoes:
         raise ErroDeDominio(404, "Não há doações registradas para essa eleição.")
+    # o total da campanha escolhida segue sozinho (eleições não se misturam); o acumulado de todas vai à parte, com o
+    # detalhe por eleição, para quem quer o quanto o político arrecadou ao longo da carreira
+    por_eleicao: Dict[int, float] = {}
+    for d in doacoes:
+        por_eleicao[d["ano_eleicao"]] = por_eleicao.get(d["ano_eleicao"], 0.0) + float(d["valor_doado"])
     da_campanha = [d for d in doacoes if d["ano_eleicao"] == ano]
     total = float(sum(d["valor_doado"] for d in da_campanha))
     por_doador: Dict[Tuple[Any, ...], Dict[str, Any]] = {}
@@ -608,6 +638,8 @@ def resumo_das_doacoes(doacoes: Sequence[Dict[str, Any]], ano_eleicao: Optional[
         "ano_eleicao": ano,
         "eleicoes_disponiveis": eleicoes,
         "total_arrecadado": round(total, 2),
+        "total_todas_as_campanhas": round(sum(por_eleicao.values()), 2),
+        "total_por_eleicao": {str(a): round(v, 2) for a, v in sorted(por_eleicao.items(), reverse=True)},
         "total_doadores": quantidade,
         "demais_doadores": (
             {
