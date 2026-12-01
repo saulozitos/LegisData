@@ -82,7 +82,7 @@ def limpa(pg_engine):
         with pg_engine.begin() as conn:
             conn.execute(text("TRUNCATE core.foto_normalizada"))
             conn.execute(text("DELETE FROM core.pessoa WHERE nome_exibicao LIKE 'Foto %'"))
-            conn.execute(text("DELETE FROM core.midia WHERE url_origem LIKE '%/bandep/9100%'"))
+            conn.execute(text("DELETE FROM core.midia WHERE url_origem LIKE '%/bandep/910%'"))
 
     apagar()
     yield
