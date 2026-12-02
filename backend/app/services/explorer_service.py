@@ -120,13 +120,22 @@ def proposicoes_com_votacao(
     if not total:
         return 0, []
     tem_sessao = exists().where(Votacao.proposicao_id == Proposicao.id, Votacao.tipo_deliberacao.in_(TIPOS_SESSAO))
-    props = (
-        _no_periodo(db.query(Proposicao), inicio, fim)
-        .order_by(tem_sessao.desc(), Proposicao.data_apresentacao.desc(), Proposicao.id)
-        .offset(deslocamento)
-        .limit(limite)
-        .all()
-    )
+    ordem = (Proposicao.data_apresentacao.desc(), Proposicao.id)
+    # As votadas vêm primeiro. Ordenar tudo por `EXISTS(...)` obrigava a avaliar a subconsulta nas ~700 mil proposições
+    # (5 s em produção); em duas fases cada consulta lê só o que precisa, na mesma ordem final.
+    votadas = _no_periodo(db.query(Proposicao), inicio, fim).filter(tem_sessao)
+    total_votadas = votadas.with_entities(func.count(Proposicao.id)).scalar() or 0
+    props = votadas.order_by(*ordem).offset(deslocamento).limit(limite).all() if deslocamento < total_votadas else []
+    faltam = limite - len(props)
+    if faltam > 0:
+        props += (
+            _no_periodo(db.query(Proposicao), inicio, fim)
+            .filter(~tem_sessao)
+            .order_by(*ordem)
+            .offset(max(0, deslocamento - total_votadas))
+            .limit(faltam)
+            .all()
+        )
     if not props:
         return total, []
 
