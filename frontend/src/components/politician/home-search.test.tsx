@@ -55,6 +55,18 @@ describe('PoliticianHome', () => {
     await waitFor(() => expect(search).toHaveBeenLastCalledWith(undefined, undefined, undefined, undefined, 500, expect.any(AbortSignal)));
   });
 
+  it('o mapa dos estados escolhe a UF e clicar de novo no mesmo estado limpa o filtro', async () => {
+    render(<PoliticianHome onSelectPolitician={() => {}} />);
+    await screen.findByText('Ana');
+    fireEvent.click(screen.getByRole('button', { name: 'Escolher MG' }));
+    await waitFor(() => expect(search).toHaveBeenLastCalledWith(undefined, undefined, undefined, 'MG', 300, expect.any(AbortSignal)));
+    expect((screen.getByLabelText(/Quem me representa/) as HTMLSelectElement).value).toBe('MG');
+    expect(screen.getByRole('button', { name: 'Escolher MG' })).toHaveAttribute('aria-pressed', 'true');
+    fireEvent.click(screen.getByRole('button', { name: 'Escolher MG' }));
+    await waitFor(() => expect(search).toHaveBeenLastCalledWith(undefined, undefined, undefined, undefined, 500, expect.any(AbortSignal)));
+    expect((screen.getByLabelText(/Quem me representa/) as HTMLSelectElement).value).toBe('TODOS');
+  });
+
   it('filtra por casa e por partido chamando a API com os parâmetros certos', async () => {
     render(<PoliticianHome onSelectPolitician={() => {}} />);
     await screen.findByText('Ana');

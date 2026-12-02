@@ -10,6 +10,7 @@ from app.core.errors import ErroDeDominio
 from app.core.migrations import upgrade_schema
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import JSONResponse
 
 logger = logging.getLogger("uvicorn")
@@ -58,6 +59,9 @@ app = FastAPI(
 async def erro_de_dominio_handler(_request: Request, exc: ErroDeDominio) -> JSONResponse:
     return JSONResponse(status_code=exc.status_code, content={"detail": exc.detail})
 
+
+# Compressão: o dossiê de um parlamentar passa de 800 KB de JSON e o comparador pede até cinco de uma vez
+app.add_middleware(GZipMiddleware, minimum_size=1024, compresslevel=5)
 
 # CORS: origens explícitas + regex restrito ao projeto na Vercel; API somente leitura
 app.add_middleware(

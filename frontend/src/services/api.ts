@@ -4,22 +4,10 @@
  */
 
 import { ApiError, isAbortError } from "@/lib/errors";
+import { API_BASE_URL } from "@/lib/apiBase";
 
 export { ApiError, isAbortError };
 
-function resolveApiBaseUrl(): string {
-  const envUrl = process.env.NEXT_PUBLIC_API_URL?.trim();
-  if (envUrl) {
-    const clean = envUrl.replace(/\/+$/, "");
-    return clean.endsWith("/api/v1") ? clean : `${clean}/api/v1`;
-  }
-  if (typeof window !== "undefined") {
-    return "/api/v1";
-  }
-  return (process.env.INTERNAL_BACKEND_URL || "http://127.0.0.1:8000") + "/api/v1";
-}
-
-const API_BASE_URL = resolveApiBaseUrl();
 
 export interface PresidenteHistorico {
   id_referencia: string;
@@ -476,8 +464,24 @@ export async function getAnnualMacroSummary(
   return fetchJson<ResumoMacroeconomicoAnual[]>(`/economic/annual-summary${query}`, signal);
 }
 
-export async function getLegislativePropositions(signal?: AbortSignal): Promise<ProposicaoLegislativa[]> {
-  return fetchJson<ProposicaoLegislativa[]>("/legislative/propositions", signal);
+/** Período em anos (inclusivo nos dois extremos); sem valor, a consulta cobre todos os anos da base. */
+export interface PeriodoEmAnos {
+  anoInicio?: number;
+  anoFim?: number;
+}
+
+function anosNaConsulta(q: URLSearchParams, anos?: PeriodoEmAnos): URLSearchParams {
+  if (anos?.anoInicio) q.set("ano_inicio", String(anos.anoInicio));
+  if (anos?.anoFim) q.set("ano_fim", String(anos.anoFim));
+  return q;
+}
+
+export async function getLegislativePropositions(
+  signal?: AbortSignal,
+  anos?: PeriodoEmAnos
+): Promise<ProposicaoLegislativa[]> {
+  const q = anosNaConsulta(new URLSearchParams(), anos).toString();
+  return fetchJson<ProposicaoLegislativa[]>(`/legislative/propositions${q ? `?${q}` : ""}`, signal);
 }
 
 export async function getCompareMandates(
@@ -1066,6 +1070,10 @@ export interface FinanciamentoCampanhaData {
   ano_eleicao: number | null;
   /** `null` quando não há doação registrada: o total é desconhecido, não zero. */
   total_arrecadado: number | null;
+  /** Soma de todas as campanhas federais com prestação de contas; `null` sem doação registrada. */
+  total_todas_as_campanhas?: number | null;
+  /** Total arrecadado por eleição (chave = ano), da mais recente para a mais antiga. */
+  total_por_eleicao?: Record<string, number>;
   /** Doadores distintos da campanha (a linha "Demais doadores" soma o N da fonte); `null` se a fonte não informa N. */
   total_doadores: number | null;
   /** Linha agregada "Demais doadores (N)" da fonte; `null` quando todos os doadores estão listados. */
@@ -1189,6 +1197,20 @@ export interface IndicesInteligenciaData {
   eficiencia_emendas: EficienciaEmendasData;
 }
 
+export interface ResultadoEleitoral {
+  ano_eleicao: number;
+  cargo: 'DEPUTADO_FEDERAL' | 'SENADOR' | 'GOVERNADOR' | string;
+  uf: string;
+  situacao: string;
+  /** `null` quando o TSE não publicou a votação (nunca zero). */
+  votos: number | null;
+  turno: 1 | 2;
+  eleito: boolean;
+  posse_prevista: string | null;
+  /** Eleito cuja posse ainda não chegou. */
+  aguardando_posse: boolean;
+}
+
 export interface PoliticoDossier {
   perfil: {
     id: string;
@@ -1227,6 +1249,8 @@ export interface PoliticoDossier {
   emendas_parlamentares?: EmendasParlamentaresData;
   ficha_limpa?: FichaLimpaData;
   financiamento_campanha?: FinanciamentoCampanhaData;
+  /** Resultado de cada candidatura (votos e situação), da eleição mais recente para a mais antiga. */
+  resultados_eleitorais?: ResultadoEleitoral[];
   basometro?: BasometroData;
   relevancia_legislativa?: RelevanciaLegislativaData;
   materias_propostas: ProposicaoAutorItem[];
@@ -1606,9 +1630,10 @@ export async function getAuthorsProductivityRanking(
   partido?: string,
   setor?: string,
   criterio: "efetividade" | "volume" | string = "efetividade",
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  anos?: PeriodoEmAnos
 ): Promise<AuthorProductivityItem[]> {
-  const q = new URLSearchParams();
+  const q = anosNaConsulta(new URLSearchParams(), anos);
   q.append("limit", String(limit));
   if (partido && partido.toUpperCase() !== "TODOS") q.append("partido", partido.trim());
   if (setor && setor.toUpperCase() !== "TODOS") q.append("setor", setor.trim());
@@ -1753,10 +1778,12 @@ export async function getLegislativeExplorer(
     apenas_votadas?: boolean;
     page?: number;
     limit?: number;
+    anoInicio?: number;
+    anoFim?: number;
   },
   signal?: AbortSignal
 ): Promise<LegislativeExplorerResponse> {
-  const q = new URLSearchParams();
+  const q = anosNaConsulta(new URLSearchParams(), params);
   if (params?.search) q.append("search", params.search);
   if (params?.setor) q.append("setor", params.setor);
   if (params?.partido) q.append("partido", params.partido);
@@ -2107,16 +2134,29 @@ export interface EmendasAutorResponse {
   }>;
 }
 
-export async function getEmendasResumo(signal?: AbortSignal): Promise<EmendasResumoResponse> {
-  return fetchJson<EmendasResumoResponse>("/emendas/resumo", signal);
+export async function getEmendasResumo(signal?: AbortSignal, anos?: PeriodoEmAnos): Promise<EmendasResumoResponse> {
+  const q = anosNaConsulta(new URLSearchParams(), anos).toString();
+  return fetchJson<EmendasResumoResponse>(`/emendas/resumo${q ? `?${q}` : ""}`, signal);
 }
 
-export async function getEmendasPorLocalidade(localidade: string, limit = 50, signal?: AbortSignal): Promise<EmendasLocalidadeResponse> {
-  return fetchJson<EmendasLocalidadeResponse>(`/emendas/localidade/${encodeURIComponent(localidade)}?limit=${limit}`, signal);
+export async function getEmendasPorLocalidade(
+  localidade: string,
+  limit = 50,
+  signal?: AbortSignal,
+  anos?: PeriodoEmAnos
+): Promise<EmendasLocalidadeResponse> {
+  const q = anosNaConsulta(new URLSearchParams({ limit: String(limit) }), anos).toString();
+  return fetchJson<EmendasLocalidadeResponse>(`/emendas/localidade/${encodeURIComponent(localidade)}?${q}`, signal);
 }
 
-export async function getEmendasPorAutor(autor: string, limit = 50, signal?: AbortSignal): Promise<EmendasAutorResponse> {
-  return fetchJson<EmendasAutorResponse>(`/emendas/autor/${encodeURIComponent(autor)}?limit=${limit}`, signal);
+export async function getEmendasPorAutor(
+  autor: string,
+  limit = 50,
+  signal?: AbortSignal,
+  anos?: PeriodoEmAnos
+): Promise<EmendasAutorResponse> {
+  const q = anosNaConsulta(new URLSearchParams({ limit: String(limit) }), anos).toString();
+  return fetchJson<EmendasAutorResponse>(`/emendas/autor/${encodeURIComponent(autor)}?${q}`, signal);
 }
 
 
@@ -2393,8 +2433,12 @@ export async function fetchCobertura(signal?: AbortSignal): Promise<CoberturaPai
 
 export type AlvoDoRelato = 'POLITICO' | 'VOTACAO' | 'PROPOSICAO' | 'PARTIDO' | 'PAINEL' | 'CLASSIFICACAO' | 'OUTRO';
 
+export type NaturezaDoRelato = 'ERRO' | 'DIREITO_DE_RESPOSTA';
+
 export interface RelatoDeErro {
   alvo_tipo: AlvoDoRelato;
+  /** `DIREITO_DE_RESPOSTA` pede a versão da pessoa citada e exige contato; o padrão é o relato de erro. */
+  natureza?: NaturezaDoRelato;
   alvo_id?: string | null;
   alvo_rotulo?: string | null;
   secao?: string | null;
@@ -2433,4 +2477,108 @@ export async function enviarRelatoDeErro(relato: RelatoDeErro, signal?: AbortSig
     throw new ApiError(detail ?? 'Não foi possível enviar o relato agora. Tente novamente em instantes.', endpoint, res.status);
   }
   return (await res.json()) as { mensagem: string };
+}
+
+
+// ==========================================
+// AGENDA E PAUTA DO PLENÁRIO
+// ==========================================
+
+export interface ItemDePautaPlenario {
+  ordem: number;
+  topico: string | null;
+  regime: string | null;
+  titulo: string;
+  ementa: string | null;
+  /** Identificador da proposição na base quando a numeração do item existe nela; abre a votação em `/?proposicao=`. */
+  proposicao_id: string | null;
+}
+
+export interface SessaoDoPlenario {
+  id: number;
+  casa: 'CAMARA' | 'SENADO';
+  inicio: string;
+  fim: string | null;
+  situacao: string | null;
+  tipo: string | null;
+  descricao: string | null;
+  local: string | null;
+  url_registro: string | null;
+  /** `null` quando a fonte não informa se a pauta está confirmada. */
+  pauta_confirmada: boolean | null;
+  itens: ItemDePautaPlenario[];
+}
+
+export interface AgendaDoPlenarioResponse {
+  inicio: string;
+  fim: string;
+  casa: 'ALL' | 'CAMARA' | 'SENADO';
+  atualizado_em: string | null;
+  sessoes: SessaoDoPlenario[];
+  aviso: string;
+}
+
+export async function getAgendaDoPlenario(
+  params?: { casa?: 'ALL' | 'CAMARA' | 'SENADO'; de?: string; ate?: string },
+  signal?: AbortSignal
+): Promise<AgendaDoPlenarioResponse> {
+  const q = new URLSearchParams();
+  if (params?.casa && params.casa !== 'ALL') q.set('casa', params.casa);
+  if (params?.de) q.set('de', params.de);
+  if (params?.ate) q.set('ate', params.ate);
+  const sufixo = q.toString();
+  return fetchJson<AgendaDoPlenarioResponse>(`/agenda/plenario${sufixo ? `?${sufixo}` : ''}`, signal);
+}
+
+export interface LicitacaoAberta {
+  numero_controle_pncp: string;
+  casa: 'CAMARA' | 'SENADO';
+  orgao: string;
+  modalidade: string | null;
+  objeto: string;
+  /** `null` = valor não divulgado (registro de preços, sigilo): nunca zero. */
+  valor_estimado: number | null;
+  situacao: string | null;
+  publicada_em: string | null;
+  abertura_propostas: string | null;
+  encerramento_propostas: string | null;
+  url_origem: string | null;
+}
+
+export interface LicitacoesAbertasResponse {
+  casa: 'ALL' | 'CAMARA' | 'SENADO';
+  atualizado_em: string | null;
+  licitacoes: LicitacaoAberta[];
+}
+
+export async function getLicitacoesAbertas(
+  casa: 'ALL' | 'CAMARA' | 'SENADO' = 'ALL',
+  signal?: AbortSignal
+): Promise<LicitacoesAbertasResponse> {
+  return fetchJson<LicitacoesAbertasResponse>(`/agenda/licitacoes${casa === 'ALL' ? '' : `?casa=${casa}`}`, signal);
+}
+
+export interface ArrecadacaoPorMes {
+  mes: number;
+  arrecadacao: number;
+  financeiras: number;
+  outras: number;
+}
+
+export interface ArrecadacaoDoAno {
+  ano: number;
+  anos_disponiveis: number[];
+  atualizado_em: string | null;
+  /** Tributos e contribuições do ano; dívida nova e outras receitas ficam fora. */
+  arrecadacao_total: number;
+  por_segundo: number | null;
+  ultimo_mes_com_dado: number | null;
+  por_grupo: Array<{ grupo: 'TRIBUTARIA' | 'FINANCEIRA' | 'OUTRAS'; rotulo: string; valor: number }>;
+  por_mes: ArrecadacaoPorMes[];
+  por_origem: Array<{ origem: string; grupo: 'TRIBUTARIA' | 'FINANCEIRA' | 'OUTRAS'; valor: number }>;
+  metodologia: string;
+}
+
+export async function getArrecadacao(ano?: number, signal?: AbortSignal): Promise<ArrecadacaoDoAno> {
+  return fetchJson<ArrecadacaoDoAno>(`/economic/arrecadacao${ano ? `?ano=${ano}` : ''}`, signal);
 }

@@ -3,6 +3,7 @@
 import math
 import re
 from collections import defaultdict
+from datetime import date
 from typing import Any, Dict, List, Optional, Tuple
 
 from app.core.errors import ErroDeDominio
@@ -14,6 +15,7 @@ from app.models.leg import Autoria, Proposicao, Votacao
 from app.services.ialp_pesos import carregar_pesos_ialp
 from app.services.objeto_votacao_service import objetos_das_votacoes
 from app.services.party_catalog_service import SEM_PARTIDO_SIGLA
+from app.services.periodos import limites_dos_anos
 from app.services.placar import contagens_por_votacao, placar_para_tela, placares_das_votacoes, sessao_principal
 from app.services.votos_proposicao_service import TIPOS_SESSAO, casa_codigo, sessoes_da_casa, titulo_votacao
 from sqlalchemy import and_, exists, func, or_, select, text
@@ -100,14 +102,26 @@ def resumo_da_casa(
     return placar_para_tela(placares[principal.id]), resumo, detalhes
 
 
-def proposicoes_com_votacao(db: Session, limite: int, deslocamento: int) -> Tuple[int, List[Dict[str, Any]]]:
+def _no_periodo(query: Any, inicio: Optional[date], fim: Optional[date]) -> Any:
+    """Restringe as proposições às apresentadas no período (datas inclusivas); sem limite, devolve a consulta como veio."""
+    if inicio is not None:
+        query = query.filter(Proposicao.data_apresentacao >= inicio)
+    if fim is not None:
+        query = query.filter(Proposicao.data_apresentacao <= fim)
+    return query
+
+
+def proposicoes_com_votacao(
+    db: Session, limite: int, deslocamento: int, ano_inicio: Optional[int] = None, ano_fim: Optional[int] = None
+) -> Tuple[int, List[Dict[str, Any]]]:
     """Proposições com o placar de votação por Casa, as votadas primeiro. Devolve (total, página)."""
-    total = db.query(func.count(Proposicao.id)).scalar() or 0
+    inicio, fim = limites_dos_anos(ano_inicio, ano_fim)
+    total = _no_periodo(db.query(func.count(Proposicao.id)), inicio, fim).scalar() or 0
     if not total:
         return 0, []
     tem_sessao = exists().where(Votacao.proposicao_id == Proposicao.id, Votacao.tipo_deliberacao.in_(TIPOS_SESSAO))
     props = (
-        db.query(Proposicao)
+        _no_periodo(db.query(Proposicao), inicio, fim)
         .order_by(tem_sessao.desc(), Proposicao.data_apresentacao.desc(), Proposicao.id)
         .offset(deslocamento)
         .limit(limite)
@@ -218,12 +232,15 @@ def explorar(
     apenas_votadas: bool,
     pagina: int,
     limite: int,
+    ano_inicio: Optional[int] = None,
+    ano_fim: Optional[int] = None,
 ) -> Dict[str, Any]:
     """Proposições filtradas, cruzadas com tema, autor e placar geral (sim/não)."""
+    inicio, fim = limites_dos_anos(ano_inicio, ano_fim)
     tipo_codigo = parse_codigo(db, "tipo", tipo, "Tipo")
     status_codigo = parse_codigo(db, "status", status, "Status")
 
-    query = db.query(Proposicao)
+    query = _no_periodo(db.query(Proposicao), inicio, fim)
     if busca and busca.strip():
         query = query.filter(
             or_(

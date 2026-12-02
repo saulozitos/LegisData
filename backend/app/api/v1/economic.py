@@ -3,7 +3,7 @@
 from typing import Any, Dict, List, Optional
 
 from app.core.database import get_db
-from app.services import economia_service
+from app.services import arrecadacao_service, economia_service
 from fastapi import APIRouter, Depends, Query
 from sqlalchemy.orm import Session
 
@@ -35,3 +35,12 @@ def get_monthly_ipca(
 ):
     """Retorna o histórico mensal do IPCA (desde 1995) com filtros opcionais de data."""
     return economia_service.ipca_mensal(db, ano_inicio, ano_fim)
+
+
+@router.get("/arrecadacao", response_model=Dict[str, Any])
+def get_arrecadacao(
+    ano: Optional[int] = Query(None, ge=1995, le=2200, description="Ano (padrão: o mais recente com dados)"),
+    db: Session = Depends(get_db),
+):
+    """Impostômetro: o que a União arrecadou no ano (tributos e contribuições), por mês e por origem, com a fonte."""
+    return arrecadacao_service.arrecadacao_do_ano(db, ano)

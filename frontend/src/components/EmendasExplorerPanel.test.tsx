@@ -4,6 +4,7 @@ import { render, screen, fireEvent, configure } from "@testing-library/react";
 import EmendasExplorerPanel from "./EmendasExplorerPanel";
 import * as api from "@/services/api";
 import { ApiError } from "@/lib/errors";
+import { MandatoGlobalContext } from "@/lib/mandatoGlobal";
 
 // o painel espera 400 ms antes de buscar (debounce): a margem do `findBy*` padrão (1 s) ficaria curta numa máquina lenta
 configure({ asyncUtilTimeout: 4000 });
@@ -241,7 +242,7 @@ describe("EmendasExplorerPanel", () => {
 
     fireEvent.change(screen.getByLabelText(/Pesquisar por município ou estado/i), { target: { value: "sp" } });
     await screen.findByText("Carlos Sampaio");
-    expect(api.getEmendasPorLocalidade).toHaveBeenCalledWith("sp", 50, expect.anything()); // a sigla vale com 2
+    expect(api.getEmendasPorLocalidade).toHaveBeenCalledWith("sp", 50, expect.anything(), {}); // a sigla vale com 2
   });
 
   it("o campo de busca limita o termo a 100 caracteres, como o backend", async () => {
@@ -319,7 +320,7 @@ describe("EmendasExplorerPanel", () => {
 
     fireEvent.change(screen.getByLabelText(/Pesquisar por autor institucional/i), { target: { value: "Ban" } });
     await screen.findByText(/Recurso da CMO/i);
-    expect(api.getEmendasPorAutor).toHaveBeenCalledWith("Ban", 50, expect.anything());
+    expect(api.getEmendasPorAutor).toHaveBeenCalledWith("Ban", 50, expect.anything(), {});
   });
 
   it("o espaço no começo ou no fim do termo de autor não conta como letra", async () => {
@@ -398,5 +399,29 @@ describe("EmendasExplorerPanel", () => {
     fireEvent.change(screen.getByLabelText(/Pesquisar por município ou estado/i), { target: { value: "silva" } });
     expect(await screen.findByText(/Não foi possível carregar as emendas para a localidade solicitada\./)).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /Tentar novamente/i })).toBeInTheDocument();
+  });
+
+  it("recorta o resumo e as buscas pelo governo escolhido na linha do tempo", async () => {
+    vi.mocked(api.getEmendasResumo).mockResolvedValue(mockResumo);
+    render(
+      <MandatoGlobalContext.Provider value={{ id: 'lula-2023', rotulo: 'Lula 3', anoInicio: 2023, anoFim: 2026 }}>
+        <EmendasExplorerPanel />
+      </MandatoGlobalContext.Provider>
+    );
+    expect(await screen.findByText(/Explorador Nacional de Emendas Orçamentárias/i)).toBeInTheDocument();
+    expect(screen.getByRole("status")).toHaveTextContent("Período do governo Lula 3 (2023 a 2026)");
+    expect(api.getEmendasResumo).toHaveBeenCalledWith(expect.anything(), { anoInicio: 2023, anoFim: 2026 });
+  });
+
+  it("explica que não há emendas antes de 2019 em vez de mostrar falha", async () => {
+    vi.mocked(api.getEmendasResumo).mockRejectedValue(new ApiError("Nenhuma emenda orçamentária no período informado.", "/emendas/resumo", 404));
+    render(
+      <MandatoGlobalContext.Provider value={{ id: 'fhc-1995', rotulo: 'Cardoso 1', anoInicio: 1995, anoFim: 1998 }}>
+        <EmendasExplorerPanel />
+      </MandatoGlobalContext.Provider>
+    );
+    expect(await screen.findByText("Sem emendas neste período")).toBeInTheDocument();
+    expect(screen.getByText(/a partir de 2019/)).toBeInTheDocument();
+    expect(screen.queryByText(/Falha ao carregar emendas/i)).not.toBeInTheDocument();
   });
 });

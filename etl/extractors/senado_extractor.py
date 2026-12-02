@@ -16,6 +16,11 @@ logger = logging.getLogger("SenadoExtractor")
 
 BASE_SENADO_URL = "https://legis.senado.leg.br/dadosabertos"
 FONTE_AUTORIA_SENADO = "API Dados Abertos do Senado (pesquisa de matérias)"
+FONTE_AUTORIAS_DO_SENADOR = "API Dados Abertos do Senado (autorias do senador)"
+# Siglas que a base aceita como proposição (`ref.tipo_proposicao`); requerimentos internos e moções ficam de fora na origem.
+SIGLAS_DE_AUTORIA = frozenset(
+    {"PEC", "PL", "PLP", "PLS", "PLC", "PLN", "PDL", "PDS", "PDC", "PRC", "REQ", "RIC", "INC", "MPV", "RQC"}
+)
 
 # Matérias estruturantes pesquisadas por (sigla, número, ano).
 MATERIAS_BUSCA = [
@@ -362,6 +367,78 @@ class SenadoExtractor:
         logger.info(f"Total de {len(lista)} proposições extraídas do Senado Federal.")
         return lista
 
+    @staticmethod
+    def _todos_os_senadores(em_exercicio: List[Dict[str, Any]]) -> Dict[int, str]:
+        """{código: nome} dos senadores em exercício e dos que constam no arquivo de dados básicos (desde 1995)."""
+        todos: Dict[int, str] = {}
+        basicos = PROCESSED_DATA_DIR / "senadores_dados_basicos.json"
+        try:
+            lidos = json.loads(basicos.read_text(encoding="utf-8")).get("senadores", [])
+        except (OSError, ValueError, AttributeError):
+            lidos = []
+        for registro in [*lidos, *em_exercicio]:
+            try:
+                codigo = int(registro["senado_id"])
+            except (KeyError, TypeError, ValueError):
+                continue
+            nome = registro.get("nome_eleitoral") or registro.get("nome") or registro.get("nome_civil")
+            if nome:
+                todos[codigo] = str(nome)
+        return todos
+
+    def fetch_autorias_dos_senadores(
+        self, senadores: Dict[int, str], proposicoes: Dict[int, Dict[str, Any]]
+    ) -> Dict[str, int]:
+        """
+        Acrescenta a cada matéria (em `proposicoes`, por código) quem a assinou, lido da lista de autorias de CADA senador
+        (`/senador/{codigo}/autorias`): sem isso só as matérias de uma amostra por ano tinham autor, e a maioria dos
+        senadores aparecia sem nenhuma proposição. `senadores` é {código do senador: nome}. Devolve contagens para o log.
+        Senador sem resposta é contado em `sem_resposta` (a lista dele fica de fora desta carga, nunca inventada).
+        """
+        sem_resposta = materias_novas = 0
+        for codigo, nome in sorted(senadores.items()):
+            dados = self._get_json(f"{BASE_SENADO_URL}/senador/{codigo}/autorias.json")
+            parlamentar = ((dados or {}).get("MateriasAutoriaParlamentar") or {}).get("Parlamentar") or {}
+            if dados is None:
+                sem_resposta += 1
+                continue
+            for ordem, autoria in enumerate(_como_lista((parlamentar.get("Autorias") or {}).get("Autoria")), start=1):
+                materia = autoria.get("Materia") or {}
+                sigla = str(materia.get("Sigla") or "").upper()
+                try:
+                    cod, numero, ano = int(materia["Codigo"]), int(materia["Numero"]), int(materia["Ano"])
+                except (KeyError, TypeError, ValueError):
+                    continue
+                if sigla not in SIGLAS_DE_AUTORIA:
+                    continue
+                registro = proposicoes.get(cod)
+                if registro is None:
+                    titulo = materia.get("DescricaoIdentificacao") or f"{sigla} {numero}/{ano}"
+                    ementa = materia.get("Ementa") or ""
+                    url = f"https://www25.senado.leg.br/web/atividade/materias/-/materia/{cod}"
+                    registro = proposicoes[cod] = {
+                        "senado_id": cod,
+                        "tipo": sigla,
+                        "numero": numero,
+                        "ano": ano,
+                        "titulo": titulo,
+                        "ementa": ementa,
+                        "area_tematica": classificar_setor_por_texto(
+                            titulo, ementa, tema_padrao="Administração & Justiça"
+                        ),
+                        "data_apresentacao": materia.get("Data"),
+                        "autor_nome": None,
+                        "autor_fonte": None,
+                        "url_detalhe": url,
+                        "url_oficial": url,
+                    }
+                    materias_novas += 1
+                principal = str(autoria.get("IndicadorAutorPrincipal") or "").strip().lower() == "sim"
+                registro.setdefault("autores", []).append({"senado_id": codigo, "nome": nome, "principal": principal})
+                if principal and not registro.get("autor_nome"):
+                    registro["autor_nome"], registro["autor_fonte"] = nome, FONTE_AUTORIAS_DO_SENADOR
+        return {"senadores": len(senadores), "sem_resposta": sem_resposta, "materias_novas": materias_novas}
+
     def run_full_extraction(self) -> Dict[str, Any]:
         """Executa extração completa; falhas (listas vazias) preservam os arquivos anteriores."""
         logger.info("=" * 70)
@@ -378,6 +455,10 @@ class SenadoExtractor:
         write_json_if_valid(PROCESSED_DATA_DIR / "votos_nominais_senado.json", votos)
 
         proposicoes_senado = self.fetch_proposicoes_senado()
+        por_codigo = {p["senado_id"]: p for p in proposicoes_senado}
+        autorias = self.fetch_autorias_dos_senadores(self._todos_os_senadores(senadores), por_codigo)
+        logger.info("Autorias dos senadores: %s", autorias)
+        proposicoes_senado = list(por_codigo.values())
         write_json_if_valid(PROCESSED_DATA_DIR / "proposicoes_senado.json", proposicoes_senado)
 
         logger.info("Dados do Senado Federal processados em etl/data/processed/!")

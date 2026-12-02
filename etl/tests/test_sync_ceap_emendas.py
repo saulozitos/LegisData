@@ -143,7 +143,7 @@ class Extrator:
         self.falha_uma_vez, self.vistos, self.nome = falha_uma_vez, set(), nome
         self.casa = casa  # sem casa traz as duas; `_extrair` completa com a casa que a chamada informa
 
-    def __call__(self, http, anos, acc, ausentes=None):
+    def __call__(self, http, anos, acc, ausentes=None, **_):
         self.chamadas.append(list(anos))
         falhas = []
         for ano in anos:
@@ -445,7 +445,7 @@ def test_formato_do_cache_esta_travado_suba_a_versao_se_precisar_mudar():
     """
     acc = CeapAccumulator()
     acc.add("DEPUTADO_FEDERAL", 1, "Ana", 2023, 1, "TELEFONIA", "VIVO", "02558157000162", 10.0)
-    assert sync.VERSAO_DO_CACHE == 3
+    assert sync.VERSAO_DO_CACHE == 5
     assert acc.para_json() == [
         {
             "chave": ["DEPUTADO_FEDERAL", 1],
@@ -678,7 +678,7 @@ def test_a_segunda_tentativa_descarta_o_que_a_primeira_acumulou_antes_de_falhar(
         def __init__(self):
             self.chamadas = 0
 
-        def __call__(self, http, anos, acc, ausentes=None):
+        def __call__(self, http, anos, acc, ausentes=None, **_):
             self.chamadas += 1
             _linhas_de(acc, anos[0])
             return 1, ([anos[0]] if self.chamadas == 1 else [])
@@ -786,3 +786,111 @@ def test_numero_de_12_digitos_colado_ao_nome_do_fornecedor_nao_chega_ao_estado_n
     (reg,) = acc.finalize(FONTES).values()
     assert list(reg["fornecedores"]) == ["FULANO SINTETICO DA SILVA"]
     assert reg["fornecedores"]["FULANO SINTETICO DA SILVA"]["cnpj_cpf"] == "11222333000181"  # o CNPJ do MEI fica
+
+
+class ClienteComApiDaCamara(ClienteDaCamara):
+    """Além do zip do CSV, responde a API de despesas por deputado, em páginas, como a API de Dados Abertos."""
+
+    def __init__(self, csv_por_ano, despesas_por_deputado, falhas_por_deputado=None):
+        super().__init__(csv_por_ano)
+        self.despesas, self.falhas = despesas_por_deputado, dict(falhas_por_deputado or {})
+        self.paginas_pedidas = []
+
+    def get_json(self, url, **kw):
+        from etl.utils.http_client import HttpError
+
+        ident = int(url.split("/deputados/")[1].split("/")[0])
+        pagina = int(url.split("pagina=")[1].split("&")[0])
+        self.paginas_pedidas.append((ident, pagina))
+        if self.falhas.get(ident, 0) > 0:
+            self.falhas[ident] -= 1
+            raise HttpError(url, 503, "indisponível")
+        itens = self.despesas.get(ident, [])
+        inicio = (pagina - 1) * sync.ITENS_POR_PAGINA_DA_API
+        fatia = itens[inicio : inicio + sync.ITENS_POR_PAGINA_DA_API]
+        links = [{"rel": "next"}] if inicio + sync.ITENS_POR_PAGINA_DA_API < len(itens) else []
+        return {"dados": fatia, "links": links}
+
+
+def _sigepa(valor, mes=3, tipo=sync.TIPO_SIGEPA):
+    return {
+        "tipoDespesa": tipo,
+        "valorLiquido": valor,
+        "mes": mes,
+        "nomeFornecedor": "LATAM",
+        "cnpjCpfFornecedor": None,
+    }
+
+
+def test_extract_camara_ceap_soma_as_passagens_sigepa_da_api_a_partir_de_2023():
+    csv2024 = _csv(2024, [("Ana", 100, "TELEFONIA", "10,00", "VIVO", "02.558.157/0001-62")])
+    # a API devolve as outras despesas com o sinal invertido: só o tipo SIGEPA pode entrar
+    despesas = {100: [_sigepa(500.0), _sigepa(-50.0), _sigepa(-999.0, tipo="TELEFONIA"), _sigepa(7.0, tipo="TAXI")]}
+    cliente = ClienteComApiDaCamara({2024: csv2024}, despesas)
+    acc = CeapAccumulator()
+    sync.extract_camara_ceap(cliente, [2024], acc, com_sigepa=True)
+    (reg,) = acc.finalize(FONTES).values()
+    assert reg["por_ano_tipo"] == {"2024": {"TELEFONIA": 10.0, sync.TIPO_SIGEPA: 450.0}}  # o estorno reduz o total
+    assert reg["total_gasto"] == 460.0
+
+
+def test_extract_camara_ceap_nao_chama_a_api_sem_o_sinal_ou_antes_de_2019():
+    csv2018 = _csv(2018, [("Ana", 100, "TELEFONIA", "10,00", "VIVO", "02.558.157/0001-62")])
+    cliente = ClienteComApiDaCamara({2018: csv2018}, {100: [_sigepa(500.0)]})
+    sync.extract_camara_ceap(cliente, [2018], CeapAccumulator(), com_sigepa=True)  # antes de 2019 a API não tem SIGEPA
+    csv2024 = _csv(2024, [("Ana", 100, "TELEFONIA", "10,00", "VIVO", "02.558.157/0001-62")])
+    cliente = ClienteComApiDaCamara({2024: csv2024}, {100: [_sigepa(500.0)]})
+    sync.extract_camara_ceap(cliente, [2024], CeapAccumulator())  # padrão: só o CSV
+    assert cliente.paginas_pedidas == []
+
+
+def test_sigepa_le_todas_as_paginas_da_api():
+    csv2024 = _csv(2024, [("Ana", 100, "TELEFONIA", "10,00", "VIVO", "02.558.157/0001-62")])
+    muitas = [_sigepa(1.0)] * (sync.ITENS_POR_PAGINA_DA_API + 5)
+    cliente = ClienteComApiDaCamara({2024: csv2024}, {100: muitas})
+    acc = CeapAccumulator()
+    sync.extract_camara_ceap(cliente, [2024], acc, com_sigepa=True)
+    assert cliente.paginas_pedidas == [(100, 1), (100, 2)]
+    (reg,) = acc.finalize(FONTES).values()
+    assert reg["por_ano_tipo"]["2024"][sync.TIPO_SIGEPA] == float(len(muitas))
+
+
+def test_sigepa_tenta_de_novo_quem_falhou_e_aborta_o_ano_se_a_falha_persiste():
+    csv2024 = _csv(2024, [("Ana", 100, "TELEFONIA", "10,00", "VIVO", "02.558.157/0001-62")])
+    uma_falha = ClienteComApiDaCamara({2024: csv2024}, {100: [_sigepa(30.0)]}, falhas_por_deputado={100: 1})
+    acc = CeapAccumulator()
+    assert sync.extract_camara_ceap(uma_falha, [2024], acc, com_sigepa=True)[1] == []
+    assert next(iter(acc.finalize(FONTES).values()))["por_ano_tipo"]["2024"][sync.TIPO_SIGEPA] == 30.0
+    sempre_falha = ClienteComApiDaCamara({2024: csv2024}, {100: [_sigepa(30.0)]}, falhas_por_deputado={100: 5})
+    acc = CeapAccumulator()
+    _, falhas = sync.extract_camara_ceap(sempre_falha, [2024], acc, com_sigepa=True)
+    assert falhas == [2024] and acc.vazio  # o ano não entra pela metade: total subestimado não é gravado
+
+
+@pytest.mark.parametrize(
+    "ano, esperado",
+    [(2018, [55]), (2019, [55, 56]), (2022, [56]), (2023, [56, 57]), (2026, [57]), (2027, [57, 58])],
+)
+def test_legislaturas_do_ano_incluem_a_anterior_so_no_ano_da_posse(ano, esperado):
+    assert sync.legislaturas_do_ano(ano) == esperado
+
+
+def test_sigepa_de_ano_de_posse_le_as_duas_legislaturas_e_nao_repete_o_documento():
+    csv2023 = _csv(2023, [("Ana", 100, "TELEFONIA", "10,00", "VIVO", "02.558.157/0001-62")])
+
+    class DuasLegislaturas(ClienteComApiDaCamara):
+        def get_json(self, url, **kw):
+            legislatura = int(url.split("idLegislatura=")[1].split("&")[0])
+            self.legislaturas = getattr(self, "legislaturas", []) + [legislatura]
+            doc = {56: [{**_sigepa(100.0, mes=1), "codDocumento": 1}, {**_sigepa(50.0, mes=2), "codDocumento": 2}],
+                   57: [{**_sigepa(50.0, mes=2), "codDocumento": 2}, {**_sigepa(25.0, mes=3), "codDocumento": 3}]}  # fmt: skip
+            return {"dados": doc[legislatura], "links": []}
+
+    cliente = DuasLegislaturas({2023: csv2023}, {})
+    acc = CeapAccumulator()
+    sync.extract_camara_ceap(cliente, [2023], acc, com_sigepa=True)
+    assert cliente.legislaturas == [56, 57]  # janeiro de 2023 ainda é da legislatura 56
+    (reg,) = acc.finalize(FONTES).values()
+    assert (
+        reg["por_ano_tipo"]["2023"][sync.TIPO_SIGEPA] == 175.0
+    )  # 100 + 50 + 25: o documento 2 veio nas duas e conta uma vez

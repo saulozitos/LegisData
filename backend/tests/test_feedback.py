@@ -94,3 +94,25 @@ def test_campo_isca_preenchido_responde_igual_mas_nao_grava(client, db):
     resposta = client.post(URL, json={**VALIDO, "website": "http://spam.exemplo"})
     assert resposta.status_code == 201 and resposta.json()["id"] is None
     assert _linhas(db) == []
+
+
+def test_direito_de_resposta_nasce_com_a_natureza_propria_e_agradece_diferente(client, db):
+    resposta = client.post(URL, json={**VALIDO, "natureza": "DIREITO_DE_RESPOSTA"})
+    assert resposta.status_code == 201 and "direito de resposta" in resposta.json()["mensagem"]
+    assert db.execute(text("SELECT natureza FROM etl.relato_erro")).scalars().all() == ["DIREITO_DE_RESPOSTA"]
+
+
+def test_sem_natureza_o_relato_e_de_erro(client, db):
+    client.post(URL, json=VALIDO)
+    assert db.execute(text("SELECT natureza FROM etl.relato_erro")).scalars().all() == ["ERRO"]
+
+
+def test_direito_de_resposta_exige_contato(client, db):
+    corpo = {k: v for k, v in VALIDO.items() if k != "contato"}
+    resposta = client.post(URL, json={**corpo, "natureza": "DIREITO_DE_RESPOSTA"})
+    assert resposta.status_code == 422 and "contato" in resposta.json()["detail"]
+    assert db.execute(text("SELECT count(*) FROM etl.relato_erro")).scalar() == 0
+
+
+def test_natureza_desconhecida_e_recusada(client, db):
+    assert client.post(URL, json={**VALIDO, "natureza": "OUTRA"}).status_code == 422

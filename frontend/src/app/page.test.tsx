@@ -137,6 +137,23 @@ describe('Home (dashboard)', () => {
     expect(await screen.findByTestId('FederalTransfersPanel')).toHaveAttribute('data-mandate', 'lula-2023');
   });
 
+  it('o governo escolhido recorta as proposições e avisa nas abas que usam o período', async () => {
+    render(<Home />);
+    await screen.findByTestId('ExecutivoPanel');
+    fireEvent.click(screen.getByText('pick-fhc'));
+
+    fireEvent.click(tab('Monitor do Congresso'));
+    await screen.findByTestId('LegislativePanel');
+    expect(m('getLegislativePropositions')).toHaveBeenCalledWith(expect.anything(), { anoInicio: 1995, anoFim: 1998 });
+    expect(screen.getByRole('status')).toHaveTextContent('Período do governo FHC 1 (1995 a 1998)');
+    expect(screen.getByRole('status')).toHaveTextContent('proposições apresentadas nesse período');
+
+    // "todos os mandatos" volta a consultar a base inteira e tira o aviso
+    fireEvent.click(screen.getByText('pick-all'));
+    await waitFor(() => expect(m('getLegislativePropositions')).toHaveBeenLastCalledWith(expect.anything(), {}));
+    expect(screen.queryByRole('status')).not.toBeInTheDocument();
+  });
+
   it('aba Sociedade recebe o intervalo do mandato selecionado', async () => {
     render(<Home />);
     await screen.findByTestId('ExecutivoPanel');

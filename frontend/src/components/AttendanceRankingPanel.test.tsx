@@ -3,6 +3,7 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen, fireEvent, waitFor } from "@testing-library/react";
 import AttendanceRankingPanel from "./AttendanceRankingPanel";
 import * as api from "@/services/api";
+import { MandatoGlobalContext } from "@/lib/mandatoGlobal";
 import { anoInicioLegislatura } from "@/lib/legislatura";
 
 vi.mock("@/services/api", () => ({
@@ -209,5 +210,20 @@ describe("AttendanceRankingPanel", () => {
     await screen.findByText("Fulano de Tal");
     expect(screen.queryByText(/NCom/)).toBeNull();
     expect(screen.getByText(/não compareceu, sem justificativa/)).toBeTruthy();
+  });
+
+  it("abre no período do governo escolhido e oferece as demais janelas", async () => {
+    render(
+      <MandatoGlobalContext.Provider value={{ id: 'lula-2023', rotulo: 'Lula 3', anoInicio: 2023, anoFim: 2026 }}>
+        <AttendanceRankingPanel />
+      </MandatoGlobalContext.Provider>
+    );
+    await screen.findByText("Fulano de Tal");
+    expect(api.getAttendanceRanking).toHaveBeenCalledWith(
+      { casa: "ALL", ordenar: "faltas", anoInicio: 2023, anoFim: 2026, limit: 30 },
+      expect.anything()
+    );
+    expect(screen.getByRole("option", { name: "Governo Lula 3 (2023 a 2026)" })).toBeTruthy();
+    expect(screen.getByRole("option", { name: /Legislatura atual/ })).toBeTruthy();
   });
 });

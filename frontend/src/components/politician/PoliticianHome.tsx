@@ -11,8 +11,9 @@ import {
 import { getParties, searchPoliticians } from "@/services/api";
 import type { PartidoCatalogoItem } from "@/services/api";
 import { useApi } from "@/hooks/useApi";
-import { safeExternalUrl } from "@/lib/safeUrl";
 import { ErrorState } from "@/components/StateViews";
+import MapaDoBrasil from "@/components/MapaDoBrasil";
+import FotoParlamentar from "@/components/FotoParlamentar";
 
 interface PoliticianHomeProps {
   onSelectPolitician: (id: string) => void;
@@ -174,6 +175,16 @@ export default function PoliticianHome({ onSelectPolitician }: PoliticianHomePro
                   Parlamentares com mandato por {homeUf}, atual ou anterior.
                 </p>
               )}
+              <div className="pt-2">
+                <MapaDoBrasil
+                  selecionada={homeUf === "TODOS" ? null : homeUf}
+                  aoEscolher={(uf) => setHomeUf(uf ?? "TODOS")}
+                  descricao={(uf) => `Escolher ${uf}`}
+                />
+                <p className="text-[10px] text-slate-500 text-center mt-1">
+                  Toque num estado para ver quem o representa. A cor só marca a seleção. Malha: IBGE.
+                </p>
+              </div>
             </div>
 
             {/* Filtro de Cargo / Casa */}
@@ -316,21 +327,7 @@ export default function PoliticianHome({ onSelectPolitician }: PoliticianHomePro
                   >
                     {/* Foto / Avatar */}
                     <div className="relative mb-2.5">
-                      {safeExternalUrl(pol.foto_url) ? (
-                        <img
-                          src={safeExternalUrl(pol.foto_url)}
-                          alt=""
-                          referrerPolicy="no-referrer"
-                          className="w-16 h-16 rounded-xl object-cover border border-slate-700 group-hover:border-cyan-400 transition-colors shadow-sm"
-                          onError={(e) => {
-                            e.currentTarget.style.display = "none";
-                          }}
-                        />
-                      ) : (
-                        <div className="w-16 h-16 rounded-xl bg-slate-800 border border-slate-700 flex items-center justify-center text-sm font-bold text-slate-300">
-                          {pol.nome_eleitoral.slice(0, 2).toUpperCase()}
-                        </div>
-                      )}
+                      <FotoParlamentar url={pol.foto_url} nome={pol.nome_eleitoral} tamanho="md" className="group-hover:border-cyan-400 transition-colors shadow-sm" />
                       <span className="absolute -bottom-1 -right-1 text-[10px] font-black px-1.5 py-0.2 rounded bg-slate-900 text-cyan-300 border border-slate-700 shadow">
                         {pol.uf}
                       </span>
@@ -413,21 +410,7 @@ export default function PoliticianHome({ onSelectPolitician }: PoliticianHomePro
                         >
                           {/* Foto / Avatar */}
                           <div className="relative mb-2.5">
-                            {safeExternalUrl(pol.foto_url) ? (
-                              <img
-                                src={safeExternalUrl(pol.foto_url)}
-                                alt=""
-                                referrerPolicy="no-referrer"
-                                className="w-16 h-16 rounded-xl object-cover border border-slate-700 group-hover:border-cyan-400 transition-colors shadow-sm"
-                                onError={(e) => {
-                                  e.currentTarget.style.display = "none";
-                                }}
-                              />
-                            ) : (
-                              <div className="w-16 h-16 rounded-xl bg-slate-800 border border-slate-700 flex items-center justify-center text-sm font-bold text-slate-300">
-                                {pol.nome_eleitoral.slice(0, 2).toUpperCase()}
-                              </div>
-                            )}
+                            <FotoParlamentar url={pol.foto_url} nome={pol.nome_eleitoral} tamanho="md" className="group-hover:border-cyan-400 transition-colors shadow-sm" />
                             <span className="absolute -bottom-1 -right-1 text-[10px] font-black px-1.5 py-0.2 rounded bg-slate-900 text-cyan-300 border border-slate-700 shadow">
                               {pol.uf}
                             </span>

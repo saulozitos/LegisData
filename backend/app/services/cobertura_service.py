@@ -35,6 +35,26 @@ _CONSULTAS: Dict[str, Tuple[str, str]] = {
         "SELECT min(data_sessao)::date, max(data_sessao)::date, count(*) FROM leg.presenca",
         "registros de presença",
     ),
+    "agenda": (
+        "SELECT min(inicio)::date, max(inicio)::date, count(*) FROM leg.sessao_plenario",
+        "sessões do Plenário",
+    ),
+    "licitacoes": (
+        "SELECT min(publicada_em), max(encerramento_propostas)::date, count(*) FROM leg.licitacao",
+        "licitações abertas",
+    ),
+    "arrecadacao": (
+        "SELECT make_date(min(ano)::int, 1, 1), "
+        "(date_trunc('month', make_date(max(ano)::int, 1, 1) + ((SELECT max(mes) FROM eco.receita_federal_mensal "
+        "WHERE ano = (SELECT max(ano) FROM eco.receita_federal_mensal)) || ' months')::interval) - interval '1 day')::date, "
+        "count(*) FROM eco.receita_federal_mensal",
+        "linhas de receita por mês e origem",
+    ),
+    "eleicoes": (
+        "SELECT make_date(min(ano_eleicao)::int, 1, 1), make_date(max(ano_eleicao)::int, 12, 31), count(*) "
+        "FROM core.resultado_eleitoral",
+        "resultados de candidaturas",
+    ),
     "gastos": (
         "SELECT make_date(min(ano)::int, 1, 1), least(make_date(max(ano)::int, 12, 31), current_date), count(*) FROM fin.despesa_cota",
         "despesas",
@@ -59,6 +79,15 @@ def _nota(situacao: str, titulo: str, inicio: Optional[date], inicio_alvo: int) 
     return f"Base completa desde {inicio_alvo}, até a data da última carga."
 
 
+# painéis cuja carga não passa por `etl.execucao`: a data da última carga é a maior `atualizado_em` da própria tabela
+_ATUALIZADO_NA_TABELA = {
+    "agenda": "SELECT max(atualizado_em) FROM leg.sessao_plenario",
+    "licitacoes": "SELECT max(atualizado_em) FROM leg.licitacao",
+    "arrecadacao": "SELECT max(atualizado_em) FROM eco.receita_federal_mensal",
+    "eleicoes": "SELECT max(atualizado_em) FROM core.resultado_eleitoral",
+}
+
+
 def cobertura_dos_paineis(db: Session) -> List[Dict[str, Any]]:
     linhas = db.execute(
         text(
@@ -75,6 +104,8 @@ def cobertura_dos_paineis(db: Session) -> List[Dict[str, Any]]:
             sql, unidade = consulta
             inicio, fim, registros = db.execute(text(sql)).one()
             registros = int(registros or 0)
+        if str(painel) in _ATUALIZADO_NA_TABELA:
+            atualizado_em = db.execute(text(_ATUALIZADO_NA_TABELA[str(painel)])).scalar()
         situacao = _situacao(inicio, inicio_alvo)
         resultado.append(
             {

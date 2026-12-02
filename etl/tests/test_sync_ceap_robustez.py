@@ -196,7 +196,7 @@ def test_cache_vencido_e_usado_quando_a_baixa_falha_e_o_resumo_avisa(tmp_path):
     _payload(tmp_path)
 
     class Falha:
-        def __call__(self, http, anos, acc, ausentes=None):
+        def __call__(self, http, anos, acc, ausentes=None, **_):
             return 0, list(anos)
 
     acc = CeapAccumulator()
@@ -209,7 +209,7 @@ class Vazio:
     def __init__(self, ausente=False):
         self.ausente, self.chamadas = ausente, 0
 
-    def __call__(self, http, anos, acc, ausentes=None):
+    def __call__(self, http, anos, acc, ausentes=None, **_):
         self.chamadas += 1
         if self.ausente:
             ausentes.append(anos[0])
@@ -426,7 +426,7 @@ def _extratores_que_nao_acham_2027(monkeypatch):
     """2026 vem com gasto; 2027 responde 404 nas duas casas."""
 
     def para(cargo, ident):
-        def extrator(http, anos, acc, ausentes=None):
+        def extrator(http, anos, acc, ausentes=None, **_):
             if anos[0] == 2027:
                 ausentes.append(2027)
                 return 0, [2027]
@@ -495,7 +495,7 @@ def test_run_avisa_no_resumo_o_ano_servido_pelo_cache_vencido(tmp_path, monkeypa
     cache = tmp_path / "cache"
     _payload(cache)  # camara_2023, gerado em 2026-10-01
 
-    def falha(http, anos, acc, ausentes=None):
+    def falha(http, anos, acc, ausentes=None, **_):
         return 0, list(anos)
 
     monkeypatch.setattr(sync, "extract_camara_ceap", falha)
@@ -508,7 +508,7 @@ def test_run_avisa_no_resumo_o_ano_servido_pelo_cache_vencido(tmp_path, monkeypa
 def test_erro_inesperado_das_emendas_nao_impede_a_ceap_e_fica_no_resumo(tmp_path, monkeypatch):
     monkeypatch.setattr(sync, "PROCESSED_DATA_DIR", tmp_path)
 
-    def ok(http, anos, acc, ausentes=None):
+    def ok(http, anos, acc, ausentes=None, **_):
         acc.add("DEPUTADO_FEDERAL", 1, "Ana", anos[0], 1, "T", "F", None, 1.0)
         return 1, []
 
@@ -592,7 +592,7 @@ def test_ignorar_cache_baixa_de_novo_regrava_o_cache_e_ainda_usa_a_reserva_venci
     _payload(cache)  # camara_2023 válido (gerado em 2026-10-01)
     chamadas = []
 
-    def extrator(http, anos, acc, ausentes=None):
+    def extrator(http, anos, acc, ausentes=None, **_):
         chamadas.append(list(anos))
         acc.add("DEPUTADO_FEDERAL", 1, "Ana", anos[0], 1, "T", "F", None, 99.0)
         return 1, []
@@ -604,7 +604,7 @@ def test_ignorar_cache_baixa_de_novo_regrava_o_cache_e_ainda_usa_a_reserva_venci
     regravado = sync._ler_cache(cache, "camara", 2023, date(2026, 10, 2))
     assert regravado.para_json()[0]["reg"]["total_gasto"] == 99.0  # e o cache foi regravado com o dado novo
 
-    def falha(http, anos, acc, ausentes=None):
+    def falha(http, anos, acc, ausentes=None, **_):
         return 0, list(anos)
 
     acc = CeapAccumulator()

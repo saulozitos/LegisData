@@ -377,6 +377,20 @@ describe('FinancingTab', () => {
     expect(screen.queryByTestId('outras-eleicoes')).not.toBeInTheDocument();
   });
 
+  it('mostra o acumulado de todas as campanhas federais quando há mais de uma', () => {
+    const d = fullDossier();
+    d.financiamento_campanha.eleicoes_disponiveis = [2026, 2022, 2018];
+    d.financiamento_campanha.total_todas_as_campanhas = 12345678;
+    const { unmount } = render(<FinancingTab dossier={d} />);
+    expect(screen.getByTestId('total-todas-as-campanhas').textContent).toContain('Somando as 3 campanhas federais');
+    expect(screen.getByTestId('total-todas-as-campanhas').textContent).toContain('12.345.678');
+    unmount();
+    const so = fullDossier();
+    so.financiamento_campanha.total_todas_as_campanhas = 99;
+    render(<FinancingTab dossier={so} />);
+    expect(screen.queryByTestId('total-todas-as-campanhas')).not.toBeInTheDocument(); // uma campanha só: sem repetir o total
+  });
+
   it('mostra doadores com documento mascarado e filtra a relação de doações', () => {
     render(<FinancingTab dossier={fullDossier()} />);
     expect(screen.getAllByText('Doador Um').length).toBeGreaterThan(0);

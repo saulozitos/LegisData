@@ -3,6 +3,7 @@ import { render, screen, fireEvent, waitFor, within } from '@testing-library/rea
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import PropositionsExplorerPanel from './PropositionsExplorerPanel';
 import * as api from '@/services/api';
+import { MandatoGlobalContext } from '@/lib/mandatoGlobal';
 
 vi.mock('@/services/api', () => ({
   getAuthorsProductivityRanking: vi.fn(),
@@ -107,7 +108,7 @@ describe('PropositionsExplorerPanel', () => {
     expect(screen.getByText('Volume s/ Leis')).toBeInTheDocument();
     expect(await screen.findByText('PL 1/2023')).toBeInTheDocument();
     expect(screen.getByText('2 matérias')).toBeInTheDocument();
-    expect(getRanking).toHaveBeenCalledWith(20, undefined, undefined, 'efetividade', expect.any(AbortSignal));
+    expect(getRanking).toHaveBeenCalledWith(20, undefined, undefined, 'efetividade', expect.any(AbortSignal), {});
   });
 
   it('a tabela distingue votada, rejeitada sem votação e links inseguros', async () => {
@@ -127,15 +128,15 @@ describe('PropositionsExplorerPanel', () => {
     render(<PropositionsExplorerPanel />);
     await screen.findByText('Baleia Rossi');
     fireEvent.click(screen.getByRole('button', { name: /Volume Bruto/ }));
-    await waitFor(() => expect(getRanking).toHaveBeenLastCalledWith(20, undefined, undefined, 'volume', expect.any(AbortSignal)));
+    await waitFor(() => expect(getRanking).toHaveBeenLastCalledWith(20, undefined, undefined, 'volume', expect.any(AbortSignal), {}));
     expect(await screen.findByText('Volume Bruto', { selector: 'span.text-\\[10px\\]' })).toBeInTheDocument();
 
     await waitFor(() => expect(within(screen.getByLabelText('Partido:')).getByRole('option', { name: 'PT' })).toBeInTheDocument());
     fireEvent.change(screen.getByLabelText('Partido:'), { target: { value: 'PT' } });
-    await waitFor(() => expect(getRanking).toHaveBeenLastCalledWith(20, 'PT', undefined, 'volume', expect.any(AbortSignal)));
+    await waitFor(() => expect(getRanking).toHaveBeenLastCalledWith(20, 'PT', undefined, 'volume', expect.any(AbortSignal), {}));
 
     fireEvent.click(screen.getByRole('button', { name: /Limpar/ , description: undefined }));
-    await waitFor(() => expect(getRanking).toHaveBeenLastCalledWith(20, undefined, undefined, 'efetividade', expect.any(AbortSignal)));
+    await waitFor(() => expect(getRanking).toHaveBeenLastCalledWith(20, undefined, undefined, 'efetividade', expect.any(AbortSignal), {}));
   });
 
   it('ranking vazio oferece restaurar filtros', async () => {
@@ -235,11 +236,11 @@ describe('PropositionsExplorerPanel', () => {
     render(<PropositionsExplorerPanel />);
     await screen.findByText('Baleia Rossi');
     fireEvent.click(screen.getByRole('button', { name: /Liderança/ }));
-    await waitFor(() => expect(getRanking).toHaveBeenLastCalledWith(20, undefined, undefined, 'lideranca', expect.any(AbortSignal)));
+    await waitFor(() => expect(getRanking).toHaveBeenLastCalledWith(20, undefined, undefined, 'lideranca', expect.any(AbortSignal), {}));
     expect(await screen.findByText('Liderança (Autor Principal)')).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: /Apoio Político/ }));
-    await waitFor(() => expect(getRanking).toHaveBeenLastCalledWith(20, undefined, undefined, 'coautoria', expect.any(AbortSignal)));
+    await waitFor(() => expect(getRanking).toHaveBeenLastCalledWith(20, undefined, undefined, 'coautoria', expect.any(AbortSignal), {}));
     expect(await screen.findByText('Apoio Político (Coautor)')).toBeInTheDocument();
   });
 
@@ -253,5 +254,25 @@ describe('PropositionsExplorerPanel', () => {
     expect(screen.getByText(/Alta \(3.0 pts\)/)).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: /Ocultar Metodologia/ }));
     expect(screen.queryByText('Metodologia de Atividade Legislativa Ponderada')).not.toBeInTheDocument();
+  });
+
+  it('recorta ranking e proposições pelo governo escolhido na linha do tempo', async () => {
+    render(
+      <MandatoGlobalContext.Provider value={{ id: 'lula-2023', rotulo: 'Lula 3', anoInicio: 2023, anoFim: 2026 }}>
+        <PropositionsExplorerPanel />
+      </MandatoGlobalContext.Provider>
+    );
+    expect(await screen.findByText('Baleia Rossi')).toBeInTheDocument();
+    expect(screen.getByRole('status')).toHaveTextContent('Período do governo Lula 3 (2023 a 2026)');
+    expect(getRanking).toHaveBeenCalledWith(20, undefined, undefined, 'efetividade', expect.any(AbortSignal), {
+      anoInicio: 2023,
+      anoFim: 2026,
+    });
+    await waitFor(() =>
+      expect(getExplorer).toHaveBeenLastCalledWith(
+        expect.objectContaining({ anoInicio: 2023, anoFim: 2026 }),
+        expect.any(AbortSignal)
+      )
+    );
   });
 });

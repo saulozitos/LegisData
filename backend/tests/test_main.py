@@ -178,3 +178,13 @@ def test_openapi_documents_the_public_contract(plain_client):
         "/executivo/mandates",
     ):
         assert f"{settings.API_V1_STR}{expected}" in paths
+
+
+def test_resposta_grande_sai_comprimida_e_a_pequena_nao(plain_client):
+    grande = plain_client.get("/api/v1/openapi.json", headers={"Accept-Encoding": "gzip"})
+    assert grande.status_code == 200
+    assert grande.headers.get("content-encoding") == "gzip"
+    pequena = plain_client.get("/health", headers={"Accept-Encoding": "gzip"})
+    assert "content-encoding" not in pequena.headers
+    sem_pedir = plain_client.get("/api/v1/openapi.json", headers={"Accept-Encoding": "identity"})
+    assert "content-encoding" not in sem_pedir.headers

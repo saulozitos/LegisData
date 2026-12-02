@@ -520,3 +520,20 @@ def test_emenda_sem_funcao_usa_a_mesma_area_no_dossie_e_nas_buscas(client, db):
     db.commit()
     assert client.get(f"{BASE}/autor/silva").json()["emendas"][0]["area_tematica"] == AREA_SEM_FUNCAO
     assert client.get(f"{BASE}/resumo").json()["por_area_tematica"][0]["area"] == AREA_SEM_FUNCAO
+
+
+def test_resumo_e_buscas_respeitam_o_periodo(client, emendas):
+    so_2023 = client.get(f"{BASE}/resumo", params={"ano_inicio": 2023, "ano_fim": 2023}).json()
+    assert so_2023["estatisticas_gerais"]["total_emendas"] == 1
+    assert list(so_2023["por_ano"]) == ["2023"]
+    assert client.get(f"{BASE}/resumo", params={"ano_inicio": 2024}).json()["estatisticas_gerais"]["total_emendas"] == 4
+    por_autor = client.get(f"{BASE}/autor/abel", params={"ano_inicio": 2024}).json()
+    assert por_autor["total_emendas_enviadas"] == 1
+    assert client.get(f"{BASE}/localidade/BA", params={"ano_fim": 2023}).status_code == 404
+
+
+def test_periodo_sem_emendas_e_periodo_invertido(client, emendas):
+    vazio = client.get(f"{BASE}/resumo", params={"ano_inicio": 2003, "ano_fim": 2010})
+    assert vazio.status_code == 404 and "período" in vazio.json()["detail"]
+    invertido = client.get(f"{BASE}/resumo", params={"ano_inicio": 2025, "ano_fim": 2020})
+    assert invertido.status_code == 422 and "ano inicial" in invertido.json()["detail"]

@@ -29,7 +29,7 @@ from etl.extractors.tse_core import (
     ler_csv_zip,
     parse_brl,
 )
-from etl.pipelines.loader_helpers import cpf_com_zeros
+from etl.pipelines.loader_helpers import cpf_com_zeros, nome_sem_cpf
 from etl.utils.io_utils import write_json_if_valid
 from etl.utils.provenance import mark_official
 from etl.utils.rotulos import DOADOR_NAO_IDENTIFICADO
@@ -101,9 +101,45 @@ LAYOUTS: Dict[int, Dict[str, Any]] = {
             "DS_ORIGEM_RECEITA": "origem",
         },
     },
+    2020: {
+        "arquivo": "prestacao_de_contas_eleitorais_candidatos_2020.zip",
+        "membros": r"receitas_candidatos_2020_[A-Z]{2}\.csv$",
+        "cols": {
+            "SQ_CANDIDATO": "sq",
+            "SG_UE": "uf",
+            "NR_CPF_CNPJ_DOADOR": "doc",
+            "NM_DOADOR": "nome",
+            "VR_RECEITA": "valor",
+            "DS_ORIGEM_RECEITA": "origem",
+        },
+    },
     2022: {
         "arquivo": "prestacao_de_contas_eleitorais_candidatos_2022.zip",
         "membros": r"receitas_candidatos_2022_[A-Z]{2}\.csv$",
+        "cols": {
+            "SQ_CANDIDATO": "sq",
+            "SG_UE": "uf",
+            "NR_CPF_CNPJ_DOADOR": "doc",
+            "NM_DOADOR": "nome",
+            "VR_RECEITA": "valor",
+            "DS_ORIGEM_RECEITA": "origem",
+        },
+    },
+    2024: {
+        "arquivo": "prestacao_de_contas_eleitorais_candidatos_2024.zip",
+        "membros": r"receitas_candidatos_2024_[A-Z]{2}\.csv$",
+        "cols": {
+            "SQ_CANDIDATO": "sq",
+            "SG_UE": "uf",
+            "NR_CPF_CNPJ_DOADOR": "doc",
+            "NM_DOADOR": "nome",
+            "VR_RECEITA": "valor",
+            "DS_ORIGEM_RECEITA": "origem",
+        },
+    },
+    2026: {
+        "arquivo": "prestacao_de_contas_eleitorais_candidatos_2026.zip",
+        "membros": r"receitas_candidatos_2026_[A-Z]{2}\.csv$",
         "cols": {
             "SQ_CANDIDATO": "sq",
             "SG_UE": "uf",
@@ -176,7 +212,9 @@ def agregar_receitas(
             item["total"] += numero
             item["quantidade"] += 1
             item["doadores"][
-                (mascarar_documento(doc), _limpo(nome) or DOADOR_NAO_IDENTIFICADO, _limpo(origem))
+                # o nome de doador pessoa física pode trazer o CPF embutido (MEI "NOME 12345678901" ou o próprio número no
+                # lugar do nome): nunca vai para o arquivo versionado (D3); sem nome sobrando, é doador não identificado
+                (mascarar_documento(doc), nome_sem_cpf(_limpo(nome)) or DOADOR_NAO_IDENTIFICADO, _limpo(origem))
             ] += numero
     return resultado
 

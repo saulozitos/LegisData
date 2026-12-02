@@ -1,8 +1,9 @@
 import React from "react";
-import { render, screen, fireEvent, within } from "@testing-library/react";
+import { render, screen, fireEvent, within, waitFor } from "@testing-library/react";
 import { describe, it, expect, vi } from "vitest";
 import PartyProductivityExplorer from "./PartyProductivityExplorer";
 import * as api from "@/services/api";
+import { MandatoGlobalContext } from "@/lib/mandatoGlobal";
 
 const mockRankingResponse: api.IPPMRankingResponse = {
   periodo: {
@@ -558,5 +559,20 @@ describe("PartyProductivityExplorer Component", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Entenda: Maior Coesão de Bancada" }));
     expect(await screen.findByRole("dialog")).toHaveTextContent("Sem votações nominais com orientação de bancada");
+  });
+
+  it("usa os anos do governo escolhido no seletor e na consulta do ranking", async () => {
+    const spy = vi.spyOn(api, "getPartyIPPMRanking").mockResolvedValue(mockRankingResponse);
+    render(
+      <MandatoGlobalContext.Provider value={{ id: 'lula-2023', rotulo: 'Lula 3', anoInicio: 2023, anoFim: 2026 }}>
+        <PartyProductivityExplorer />
+      </MandatoGlobalContext.Provider>
+    );
+    await screen.findByText("25.50");
+    expect(spy).toHaveBeenCalledWith(expect.objectContaining({ ano: 2026 }), expect.anything());
+    const opcoes = Array.from(document.querySelectorAll("#select-ano-filter option")).map((o) => o.textContent);
+    expect(opcoes).toEqual(["2026 (Atual)", "2025", "2024", "2023"]);
+    fireEvent.change(document.querySelector("#select-ano-filter") as HTMLSelectElement, { target: { value: "2024" } });
+    await waitFor(() => expect(spy).toHaveBeenLastCalledWith(expect.objectContaining({ ano: 2024 }), expect.anything()));
   });
 });

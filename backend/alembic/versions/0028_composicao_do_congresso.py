@@ -105,5 +105,11 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
-    for tabela in ("producao_executivo", "presidencia_casa_mandato", "presidencia_casa", "bancada_mandato", "composicao_mandato"):
+    for tabela in (
+        "producao_executivo",
+        "presidencia_casa_mandato",
+        "presidencia_casa",
+        "bancada_mandato",
+        "composicao_mandato",
+    ):
         op.execute(f"DROP TABLE leg.{tabela}")

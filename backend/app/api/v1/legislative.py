@@ -26,6 +26,8 @@ def get_propositions_with_voting(
     response: Response,
     limit: int = Query(500, ge=1, le=1000, description="Quantidade máxima de proposições"),
     offset: int = Query(0, ge=0, description="Deslocamento para paginação"),
+    ano_inicio: Optional[int] = Query(None, ge=1995, le=2100, description="Primeiro ano do período (inclusivo)"),
+    ano_fim: Optional[int] = Query(None, ge=1995, le=2100, description="Último ano do período (inclusivo)"),
     db: Session = Depends(get_db),
 ):
     """
@@ -34,7 +36,7 @@ def get_propositions_with_voting(
     O total de registros é informado no header X-Total-Count.
     """
     try:
-        total, itens = explorer_service.proposicoes_com_votacao(db, limit, offset)
+        total, itens = explorer_service.proposicoes_com_votacao(db, limit, offset, ano_inicio, ano_fim)
     except SQLAlchemyError as e:
         logger.error("Falha ao consultar proposições no banco: %s", e)
         raise HTTPException(status_code=503, detail="Banco de dados indisponível.")
@@ -67,6 +69,8 @@ def get_authors_productivity_ranking(
         "efetividade",
         description="Modo de classificação: 'efetividade' (Score Ponderado), 'lideranca' (Autor Principal), 'coautoria' (Apoio Político) ou 'volume' (Total bruto)",
     ),
+    ano_inicio: Optional[int] = Query(None, ge=1995, le=2100, description="Primeiro ano do período (inclusivo)"),
+    ano_fim: Optional[int] = Query(None, ge=1995, le=2100, description="Último ano do período (inclusivo)"),
     db: Session = Depends(get_db),
 ):
     """
@@ -75,7 +79,7 @@ def get_authors_productivity_ranking(
     - Critérios de ordenação: 'efetividade' (Score IALP), 'lideranca' (Autores Principais), 'coautoria' (Apoio Político),
       'volume' (Total Bruto).
     """
-    return autores_ranking_service.ranking_autores(db, limit, partido, setor, criterio)
+    return autores_ranking_service.ranking_autores(db, limit, partido, setor, criterio, ano_inicio, ano_fim)
 
 
 @router.get("/network")
@@ -139,12 +143,16 @@ def get_legislative_explorer(
     apenas_votadas: bool = False,
     page: int = Query(1, ge=1, description="Número da página"),
     limit: int = Query(25, ge=1, le=100, description="Quantidade de proposições por página"),
+    ano_inicio: Optional[int] = Query(None, ge=1995, le=2100, description="Primeiro ano do período (inclusivo)"),
+    ano_fim: Optional[int] = Query(None, ge=1995, le=2100, description="Último ano do período (inclusivo)"),
     db: Session = Depends(get_db),
 ):
     """
     Retorna a lista geral de proposições com filtros, cruzada com Setor/Tema, Autor e Placar Geral (Sim/Não).
     """
-    return explorer_service.explorar(db, search, setor, partido, tipo, status, apenas_votadas, page, limit)
+    return explorer_service.explorar(
+        db, search, setor, partido, tipo, status, apenas_votadas, page, limit, ano_inicio, ano_fim
+    )
 
 
 @router.get("/propositions/{prop_id}/nominal-votes")

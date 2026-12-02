@@ -12,7 +12,7 @@ from app.core.numeros import taxa_ou_desconhecida
 from app.core.query_utils import ALL_KEYWORDS, BRT
 from app.models.enums import CargoPoliticoEnum, CasaLegislativaEnum
 from app.models.leg import Autoria, Proposicao, Votacao, Voto
-from app.services import filiacao_service, financas_service, politico_service
+from app.services import filiacao_service, financas_service, politico_service, resultado_eleitoral_service
 from app.services.basometro import calcular_basometro
 from app.services.ialp_pesos import carregar_pesos_ialp
 from app.services.ialp_pontos import pontos_ialp_pessoa
@@ -1072,6 +1072,7 @@ def get_politician_dossier(politician_id: str, db: Session = Depends(get_db)):
         "emendas_parlamentares": emendas_parlamentares,
         "ficha_limpa": ficha_limpa,
         "financiamento_campanha": financiamento_campanha,
+        "resultados_eleitorais": resultado_eleitoral_service.resultados_da_pessoa(db, list(pessoas)),
         "basometro": basometro,
         "relevancia_legislativa": relevancia_legislativa,
         "materias_propostas": materias_propostas,

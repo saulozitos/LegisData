@@ -569,3 +569,26 @@ def test_patrimonio_grava_so_o_hmac_do_cpf_e_cpf_mascarado_ou_sem_chave_fica_sem
     assert cpf not in texto  # o CPF nunca vai para o arquivo
     sem_chave, texto = rodar(b"")
     assert sem_chave[1]["cpf_hmac"] is None and cpf not in texto
+
+
+def test_nome_de_doador_com_cpf_embutido_nunca_chega_ao_arquivo():
+    """O TSE passou a publicar doador pessoa física com o CPF no nome (ou o CPF no lugar do nome): D3 não admite no arquivo."""
+    import pandas as pd
+
+    from etl.extractors.tse_doacoes_extractor import DOADOR_NAO_IDENTIFICADO, agregar_receitas
+    from etl.tests.sinteticos import CPF_A
+
+    bloco = pd.DataFrame(
+        {
+            "sq": ["1", "1", "1"],
+            "uf": ["SP", "SP", "SP"],
+            "doc": ["", "", ""],
+            "nome": [f"MARIA DA SILVA {CPF_A}", CPF_A, "EMPRESA LTDA"],
+            "valor": ["10,00", "20,00", "30,00"],
+            "origem": ["Recursos de pessoas físicas"] * 3,
+        }
+    )
+    resultado = agregar_receitas([bloco], {}, {"SP|1": "cand"})
+    nomes = {nome for (_, nome, _) in resultado["cand"]["doadores"]}
+    assert nomes == {"MARIA DA SILVA", DOADOR_NAO_IDENTIFICADO, "EMPRESA LTDA"}
+    assert CPF_A not in str(resultado)

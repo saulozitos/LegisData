@@ -696,3 +696,29 @@ def test_deliberacoes_history_and_module_3_specification(client, seed, db):
     assert resp_404.status_code == 404
     resp_422 = client.get(f"{BASE}/deliberacoes/invalid-uuid")
     assert resp_422.status_code == 422
+
+
+def test_explorer_filtra_pelo_periodo_de_apresentacao(client, seed):
+    # o período vale pelo ano de apresentação, com os dois extremos inclusivos
+    so_2024 = client.get(f"{BASE}/explorer", params={"ano_inicio": 2024}).json()
+    assert [i["titulo"] for i in so_2024["items"]] == ["PL 10/2024"]
+    ate_2023 = client.get(f"{BASE}/explorer", params={"ano_fim": 2023}).json()
+    assert {i["titulo"] for i in ate_2023["items"]} == {"PL 10/2023", "MPV 1/2023"}
+    assert client.get(f"{BASE}/explorer", params={"ano_inicio": 2023, "ano_fim": 2024}).json()["total"] == 3
+    assert client.get(f"{BASE}/explorer", params={"ano_inicio": 2030}).json()["items"] == []
+
+
+def test_periodo_invertido_e_recusado_em_todas_as_listas(client, seed):
+    invertido = {"ano_inicio": 2025, "ano_fim": 2023}
+    for rota in ("/explorer", "/ranking/authors", "/propositions"):
+        resposta = client.get(f"{BASE}{rota}", params=invertido)
+        assert resposta.status_code == 422, rota
+        assert "ano inicial" in resposta.json()["detail"]
+
+
+def test_ranking_de_autores_e_proposicoes_respeitam_o_periodo(client, seed):
+    todos = client.get(f"{BASE}/ranking/authors").json()
+    fora = client.get(f"{BASE}/ranking/authors", params={"ano_inicio": 2030}).json()
+    assert todos and fora == []
+    lista = client.get(f"{BASE}/propositions", params={"ano_inicio": 2024})
+    assert lista.headers["X-Total-Count"] == "1" and [p["titulo"] for p in lista.json()] == ["PL 10/2024"]

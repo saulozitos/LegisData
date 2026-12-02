@@ -425,7 +425,7 @@ def test_o_instalador_recusa_um_deploy_state_dir_que_as_units_nao_usam(tmp_path,
 def repo_de_decisao(tmp_path):
     repo = tmp_path / "repo"
     arquivos = {
-        "etl/data/processed/despesas_ceap_2019_2026.json": "[]",
+        "etl/data/processed/despesas_ceap_2009_2026.json": "[]",
         "etl/data/processed/emendas_parlamentares_2019_2026.json": "[]",
         "etl/data/processed/remuneracao_parlamentares.json": "{}",
         "etl/data/processed/declaracoes_patrimonio.json": "[]",
@@ -489,7 +489,7 @@ def _decidir(
         ({"docs/leia-me.md": "b"}, "nenhuma 0"),  # nada que a carga leia
         ({}, "nenhuma 0"),  # commit vazio
         # o arquivo de CEAP/emendas do git NUNCA dispara recarga quando o fin tem dados: o timer é a fonte
-        ({"etl/data/processed/despesas_ceap_2019_2026.json": '[{"x":1}]'}, "nenhuma 0"),
+        ({"etl/data/processed/despesas_ceap_2009_2026.json": '[{"x":1}]'}, "nenhuma 0"),
         ({"etl/data/processed/emendas_parlamentares_2019_2026.json": '[{"x":1}]'}, "nenhuma 0"),
         ({"etl/data/processed/remuneracao_parlamentares.json": '{"x":1}'}, "estaticas 0"),
         ({"etl/data/processed/declaracoes_patrimonio.json": '[{"x":1}]'}, "estaticas 0"),

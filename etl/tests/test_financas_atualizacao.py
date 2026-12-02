@@ -58,7 +58,7 @@ def test_extrai_com_o_cache_padrao_do_ano_inicial_ate_o_corrente_e_carrega_so_ce
     resultado = atualizacao.atualizar(engine, hoje=HOJE)
     assert simulado.run == [
         {
-            "ano_inicio": 2019,
+            "ano_inicio": 2009,
             "ano_fim": 2026,
             "cache_dir": atualizacao.CACHE_DIR,
             "hoje": HOJE,
@@ -80,7 +80,7 @@ def test_cache_padrao_fica_em_raw_fora_do_git_e_um_cache_dir_explicito_vale(simu
 
 def test_o_ano_inicial_e_o_dos_arquivos_processados(simulado):
     atualizacao.atualizar(object(), hoje=HOJE)
-    assert simulado.run[0]["ano_inicio"] == atualizacao.sync_ceap_emendas.ANO_INICIAL_ARQUIVO == 2019
+    assert simulado.run[0]["ano_inicio"] == atualizacao.sync_ceap_emendas.ANO_INICIAL_ARQUIVO == 2009
 
 
 def test_a_data_padrao_e_a_de_brasilia(simulado, monkeypatch):

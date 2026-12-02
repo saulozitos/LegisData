@@ -13,6 +13,7 @@ import { useApi } from "@/hooks/useApi";
 import { fmtNum, isNum } from "@/lib/format";
 import { anoInicioLegislatura } from "@/lib/legislatura";
 import { EmptyState, ErrorState, LoadingState } from "@/components/StateViews";
+import { useMandatoGlobal } from "@/lib/mandatoGlobal";
 
 interface AttendanceRankingPanelProps {
   onSelectPolitician?: (politicianId: string) => void;
@@ -27,9 +28,16 @@ const CASAS: Array<{ id: AttendanceCasa; label: string }> = [
   { id: "SENADO", label: "Senado Federal" },
 ];
 
-function periodosDisponiveis(hoje: Date): Array<{ id: string; label: string; inicio?: number }> {
+type Periodo = { id: string; label: string; inicio?: number; fim?: number };
+
+function periodosDisponiveis(hoje: Date, mandato: { id: string | null; rotulo: string | null; anoInicio?: number; anoFim?: number }): Periodo[] {
   const legislatura = anoInicioLegislatura(hoje);
+  // o governo escolhido na linha do tempo vem primeiro e é o padrão enquanto estiver escolhido
+  const doMandato: Periodo[] = mandato.id
+    ? [{ id: "mandato", label: `Governo ${mandato.rotulo} (${mandato.anoInicio} a ${mandato.anoFim})`, inicio: mandato.anoInicio, fim: mandato.anoFim }]
+    : [];
   return [
+    ...doMandato,
     { id: "legislatura", label: `Legislatura atual (${legislatura} em diante)`, inicio: legislatura },
     { id: "oficial", label: "Desde 2020 (faltas oficiais da Câmara)", inicio: 2020 },
     { id: "tudo", label: "Todo o período com faltas (2003 em diante)" },
@@ -65,19 +73,28 @@ const ORDENACOES: Array<{ id: AttendanceOrdenacao; label: string; ajuda: string 
 export default function AttendanceRankingPanel({ onSelectPolitician, onSelectParty }: AttendanceRankingPanelProps) {
   const [visao, setVisao] = useState<Visao>("parlamentares");
   const [casa, setCasa] = useState<AttendanceCasa>("ALL");
-  const [periodoId, setPeriodoId] = useState("legislatura");
-  const periodos = useMemo(() => periodosDisponiveis(new Date()), []);
+  const mandato = useMandatoGlobal();
+  const [periodoEscolhido, setPeriodoEscolhido] = useState<string | null>(null);
+  const periodos = useMemo(
+    () => periodosDisponiveis(new Date(), mandato),
+    [mandato]
+  );
+  // quem ainda não escolheu usa o governo da linha do tempo, ou a legislatura atual sem governo escolhido
+  const periodoId = periodos.some((p) => p.id === periodoEscolhido) ? (periodoEscolhido as string) : periodos[0].id;
+  const setPeriodoId = setPeriodoEscolhido;
   const [ordenar, setOrdenar] = useState<AttendanceOrdenacao>("faltas");
-  const inicio = periodos.find((p) => p.id === periodoId)?.inicio;
+  const periodoAtual = periodos.find((p) => p.id === periodoId);
+  const inicio = periodoAtual?.inicio;
+  const fim = periodoAtual?.fim;
 
   const politicos = useApi(
-    `attendance-politicians-${casa}-${periodoId}-${ordenar}`,
-    (signal) => getAttendanceRanking({ casa, ordenar, anoInicio: inicio, limit: 30 }, signal),
+    `attendance-politicians-${casa}-${periodoId}-${inicio}-${fim}-${ordenar}`,
+    (signal) => getAttendanceRanking({ casa, ordenar, anoInicio: inicio, anoFim: fim, limit: 30 }, signal),
     visao === "parlamentares"
   );
   const partidos = useApi(
-    `attendance-parties-${casa}-${periodoId}`,
-    (signal) => getAttendancePartyRanking(casa, inicio, undefined, signal),
+    `attendance-parties-${casa}-${periodoId}-${inicio}-${fim}`,
+    (signal) => getAttendancePartyRanking(casa, inicio, fim, signal),
     visao === "partidos"
   );
   const consulta = visao === "parlamentares" ? politicos : partidos;

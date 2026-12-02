@@ -39,23 +39,34 @@ def registrar(db: Session, relato: RelatoDeErro) -> Dict[str, Any]:
         raise ErroDeDominio(
             422, "O texto parece conter um CPF. Remova o número e descreva o problema sem dados pessoais de terceiros."
         )
+    contato = (relato.contato or "").strip() or None
+    if relato.natureza == "DIREITO_DE_RESPOSTA" and contato is None:
+        raise ErroDeDominio(
+            422, "Para o direito de resposta informe um e-mail ou telefone: sem contato não há como responder."
+        )
     novo_id = db.execute(
         text(
             """
-            INSERT INTO etl.relato_erro (alvo_tipo, alvo_id, alvo_rotulo, secao, descricao, contato, pagina)
-            VALUES (:alvo_tipo, :alvo_id, :alvo_rotulo, :secao, :descricao, :contato, :pagina)
+            INSERT INTO etl.relato_erro (alvo_tipo, natureza, alvo_id, alvo_rotulo, secao, descricao, contato, pagina)
+            VALUES (:alvo_tipo, :natureza, :alvo_id, :alvo_rotulo, :secao, :descricao, :contato, :pagina)
             RETURNING id
             """
         ),
         {
             "alvo_tipo": relato.alvo_tipo,
+            "natureza": relato.natureza,
             "alvo_id": relato.alvo_id,
             "alvo_rotulo": relato.alvo_rotulo,
             "secao": relato.secao,
             "descricao": relato.descricao.strip(),
-            "contato": (relato.contato or "").strip() or None,
+            "contato": contato,
             "pagina": relato.pagina,
         },
     ).scalar_one()
     db.commit()
-    return {"id": novo_id, "mensagem": "Recebemos o seu relato. Obrigado por ajudar a corrigir a base."}
+    mensagem = (
+        "Recebemos o seu pedido de direito de resposta. Vamos analisar e entrar em contato."
+        if relato.natureza == "DIREITO_DE_RESPOSTA"
+        else "Recebemos o seu relato. Obrigado por ajudar a corrigir a base."
+    )
+    return {"id": novo_id, "mensagem": mensagem}
