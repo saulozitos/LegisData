@@ -10,6 +10,7 @@ from app.core.database import SessionLocal
 from app.core.errors import ErroDeDominio
 from app.core.migrations import upgrade_schema
 from app.services.party_evolution_service import calculate_party_ippm_evolution
+from app.services.party_productivity_service import calculate_party_ippm_ranking
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.gzip import GZipMiddleware
@@ -41,12 +42,14 @@ def startup_db_migrations() -> None:
 
 
 def aquecer_caches() -> None:
-    """Calcula a evolução do IPPM do período padrão (~6 s), para o primeiro visitante do painel não pagar por ela."""
-    try:
-        with SessionLocal() as db:
-            calculate_party_ippm_evolution(db)
-    except Exception as e:
-        logger.warning("Aquecimento de cache falhou: %s", e)
+    """Calcula o ranking e a evolução do IPPM do período padrão (6 a 10 s cada), para o primeiro visitante do painel
+    não pagar por eles. Cada worker da API tem o seu cache, então cada um aquece o seu."""
+    for calcular in (calculate_party_ippm_ranking, calculate_party_ippm_evolution):
+        try:
+            with SessionLocal() as db:
+                calcular(db)
+        except Exception as e:
+            logger.warning("Aquecimento de cache falhou: %s", e)
 
 
 @asynccontextmanager

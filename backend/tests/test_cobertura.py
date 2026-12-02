@@ -749,3 +749,18 @@ def test_evolucao_do_ippm_repete_a_resposta_em_cache_sem_novas_consultas(db, ran
     assert segunda is primeira
     assert outra_casa["periodo"]["casa"] == "SENADO"  # a chave inclui a casa
     assert len(consultas) == 3  # só a casa nova consultou o banco (cadeiras, produção, partidos)
+
+
+def test_ranking_do_ippm_reaproveita_os_agregados_entre_filtros_de_bloco(db, ranking_periodo):
+    from app.services import party_productivity_service as svc
+
+    todos = svc.calculate_party_ippm_ranking(db, ano=2024)
+    consultas = []
+    original = db.execute
+    db.execute = lambda *a, **k: consultas.append(a) or original(*a, **k)
+    try:
+        filtrado = svc.calculate_party_ippm_ranking(db, ano=2024, bloco="OPOSICAO")
+    finally:
+        db.execute = original
+    assert len(filtrado["ranking"]) <= len(todos["ranking"])
+    assert consultas == []  # o filtro de bloco não volta ao banco

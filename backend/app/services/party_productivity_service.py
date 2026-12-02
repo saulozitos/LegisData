@@ -19,12 +19,15 @@ from datetime import date
 from typing import Any, Dict, List, Optional
 
 from app.core.names import chave_sigla
+from app.core.ttl_cache import CacheTTL
 from app.models.enums import SituacaoMandatoEnum
 from app.services.party_catalog_service import DEFAULT_PARTY_COLOR
 from sqlalchemy import bindparam, text
 from sqlalchemy.orm import Session
 
 logger = logging.getLogger(__name__)
+
+_cache = CacheTTL()
 
 # Status de tramitação que contam como proposição aprovada (pilar de eficácia)
 STATUS_APROVADOS = ("APROVADA_E_SANCIONADA", "APROVADA_E_PROMULGADA", "APROVADO_PLENARIO")
@@ -135,28 +138,9 @@ def _aviso_cobertura(ranking: List[Dict[str, Any]], partidos_sem_cadeiras: List[
     )
 
 
-def calculate_party_ippm_ranking(
-    db: Session,
-    ano: Optional[int] = None,
-    casa: Optional[str] = "ALL",
-    bloco: Optional[str] = "ALL",
-    espectro: Optional[str] = "ALL",
-) -> Dict[str, Any]:
-    """
-    Calcula o ranking completo de Produtividade Partidária Média (IPPM)
-    com base no IALP ponderado dividido pelas cadeiras-dia em exercício,
-    mais os três pilares analíticos (Coesão, Eficácia, Relatorias).
-    """
-    target_year = ano if ano else 2026
-    start_date = date(target_year, 1, 1)
-    end_date = (
-        min(date(target_year, 12, 31), date.today()) if target_year == date.today().year else date(target_year, 12, 31)
-    )
-
-    clean_casa = (casa or "ALL").upper().strip()
-    clean_bloco = (bloco or "ALL").upper().strip()
-    clean_espectro = (espectro or "ALL").upper().strip()
-
+def _agregados_do_periodo(db: Session, clean_casa: str, start_date: date, end_date: date) -> Dict[str, Any]:
+    """Consultas pesadas do ranking (~3 s local, ~10 s em produção). Só dependem do período e da casa: os filtros de
+    bloco e espectro são aplicados depois, em memória, então todas as variações da tela reaproveitam este resultado."""
     bloc_map = get_party_bloc_alignments(db)
     parties = (
         db.execute(
@@ -264,6 +248,54 @@ def calculate_party_ippm_ranking(
     ).fetchall()
     apoio_by_party = {str(r[0]).upper(): int(r[1]) for r in apoio_rows}
 
+    seats = {
+        str(party["sigla"]).upper(): calculate_party_active_seats(
+            str(party["sigla"]).upper(), clean_casa, start_date, end_date, db
+        )
+        for party in parties
+    }
+    return {
+        "bloc_map": bloc_map,
+        "parties": parties,
+        "ialp_by_party": ialp_by_party,
+        "fidelity_by_party": fidelity_by_party,
+        "efficacy_by_party": efficacy_by_party,
+        "relatoria_by_party": relatoria_by_party,
+        "apoio_by_party": apoio_by_party,
+        "seats": seats,
+    }
+
+
+def calculate_party_ippm_ranking(
+    db: Session,
+    ano: Optional[int] = None,
+    casa: Optional[str] = "ALL",
+    bloco: Optional[str] = "ALL",
+    espectro: Optional[str] = "ALL",
+) -> Dict[str, Any]:
+    """
+    Calcula o ranking completo de Produtividade Partidária Média (IPPM)
+    com base no IALP ponderado dividido pelas cadeiras-dia em exercício,
+    mais os três pilares analíticos (Coesão, Eficácia, Relatorias).
+    """
+    target_year = ano if ano else 2026
+    start_date = date(target_year, 1, 1)
+    end_date = (
+        min(date(target_year, 12, 31), date.today()) if target_year == date.today().year else date(target_year, 12, 31)
+    )
+
+    clean_casa = (casa or "ALL").upper().strip()
+    clean_bloco = (bloco or "ALL").upper().strip()
+    clean_espectro = (espectro or "ALL").upper().strip()
+
+    dados = _cache.obter(
+        (start_date, end_date, clean_casa), lambda: _agregados_do_periodo(db, clean_casa, start_date, end_date)
+    )
+    bloc_map, parties = dados["bloc_map"], dados["parties"]
+    ialp_by_party, fidelity_by_party = dados["ialp_by_party"], dados["fidelity_by_party"]
+    efficacy_by_party, relatoria_by_party = dados["efficacy_by_party"], dados["relatoria_by_party"]
+    apoio_by_party = dados["apoio_by_party"]
+
     # Montagem dos Resultados por Partido
     partidos_sem_cadeiras: List[str] = []
     ranking: List[Dict[str, Any]] = []
@@ -289,7 +321,7 @@ def calculate_party_ippm_ranking(
                 continue
 
         # Cadeiras-Dia Equivalentes (Divisor Dinâmico)
-        bancada_info = calculate_party_active_seats(sigla, clean_casa, start_date, end_date, db)
+        bancada_info = dados["seats"][sigla]
         total_cadeiras = bancada_info["total_parlamentares_ativos"]
         cadeiras_dia = bancada_info["cadeiras_dia_equivalentes"]
 
