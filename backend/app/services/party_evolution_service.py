@@ -95,7 +95,7 @@ def calculate_party_ippm_evolution(
     casa_limpa = (casa or "ALL").upper().strip()
     chave = (inicio, fim, casa_limpa if casa_limpa in CARGOS_POR_CASA else "ALL")
 
-    return _cache.obter(chave, lambda: _calcular(db, inicio, fim, casa_limpa))
+    return _cache.obter(chave, lambda sessao: _calcular(sessao, inicio, fim, casa_limpa), db)
 
 
 def _calcular(db: Session, inicio: int, fim: int, casa_limpa: str) -> Dict[str, Any]:

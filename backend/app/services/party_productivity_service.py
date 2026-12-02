@@ -289,7 +289,9 @@ def calculate_party_ippm_ranking(
     clean_espectro = (espectro or "ALL").upper().strip()
 
     dados = _cache.obter(
-        (start_date, end_date, clean_casa), lambda: _agregados_do_periodo(db, clean_casa, start_date, end_date)
+        (start_date, end_date, clean_casa),
+        lambda sessao: _agregados_do_periodo(sessao, clean_casa, start_date, end_date),
+        db,
     )
     bloc_map, parties = dados["bloc_map"], dados["parties"]
     ialp_by_party, fidelity_by_party = dados["ialp_by_party"], dados["fidelity_by_party"]
