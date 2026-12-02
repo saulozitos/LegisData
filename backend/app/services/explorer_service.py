@@ -9,6 +9,7 @@ from typing import Any, Dict, List, Optional, Tuple
 from app.core.errors import ErroDeDominio
 from app.core.links import url_oficial_proposicao
 from app.core.query_utils import contains, escape_like, is_filter_all
+from app.core.ttl_cache import CacheTTL
 from app.models.core import Mandato
 from app.models.enums import CasaLegislativaEnum
 from app.models.leg import Autoria, Proposicao, Votacao
@@ -111,10 +112,26 @@ def _no_periodo(query: Any, inicio: Optional[date], fim: Optional[date]) -> Any:
     return query
 
 
+_cache_proposicoes = CacheTTL(max_entradas=64)
+
+
 def proposicoes_com_votacao(
     db: Session, limite: int, deslocamento: int, ano_inicio: Optional[int] = None, ano_fim: Optional[int] = None
 ) -> Tuple[int, List[Dict[str, Any]]]:
-    """Proposições com o placar de votação por Casa, as votadas primeiro. Devolve (total, página)."""
+    """Proposições com o placar de votação por Casa, as votadas primeiro. Devolve (total, página).
+
+    A página de 500 itens leva ~4 s em produção e só muda com a carga diária do ETL: fica em cache por período e página.
+    """
+    return _cache_proposicoes.obter(
+        (limite, deslocamento, ano_inicio, ano_fim),
+        lambda sessao: _proposicoes_com_votacao(sessao, limite, deslocamento, ano_inicio, ano_fim),
+        db,
+    )
+
+
+def _proposicoes_com_votacao(
+    db: Session, limite: int, deslocamento: int, ano_inicio: Optional[int] = None, ano_fim: Optional[int] = None
+) -> Tuple[int, List[Dict[str, Any]]]:
     inicio, fim = limites_dos_anos(ano_inicio, ano_fim)
     total = _no_periodo(db.query(func.count(Proposicao.id)), inicio, fim).scalar() or 0
     if not total:
