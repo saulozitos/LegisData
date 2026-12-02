@@ -732,3 +732,20 @@ def test_missing_weight_is_detected_by_the_check(db):
     db.execute(text("INSERT INTO ref.tipo_proposicao (codigo, nome) VALUES ('TIPO_SEM_PESO', 'Sem peso')"))
     assert _rows(db, "SELECT * FROM etl.verificar_pesos()") == [("PESO_TIPO", "TIPO_SEM_PESO")]
     db.rollback()
+
+
+def test_evolucao_do_ippm_repete_a_resposta_em_cache_sem_novas_consultas(db, ranking_periodo):
+    from app.services import party_evolution_service as svc
+
+    primeira = svc.calculate_party_ippm_evolution(db, ano_inicio=2023, ano_fim=2024)
+    consultas = []
+    original = db.execute
+    db.execute = lambda *a, **k: consultas.append(a) or original(*a, **k)
+    try:
+        segunda = svc.calculate_party_ippm_evolution(db, ano_inicio=2023, ano_fim=2024)
+        outra_casa = svc.calculate_party_ippm_evolution(db, ano_inicio=2023, ano_fim=2024, casa="SENADO")
+    finally:
+        db.execute = original
+    assert segunda is primeira
+    assert outra_casa["periodo"]["casa"] == "SENADO"  # a chave inclui a casa
+    assert len(consultas) == 3  # só a casa nova consultou o banco (cadeiras, produção, partidos)
