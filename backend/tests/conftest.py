@@ -21,7 +21,7 @@ from app.models import (  # noqa: E402
     TipoProposicaoEnum,
     VotoOpcaoEnum,
 )
-from app.services import cidadania_service  # noqa: E402
+from app.services import cidadania_service, party_evolution_service  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
 from sqlalchemy import create_engine, text  # noqa: E402
 from sqlalchemy.exc import OperationalError  # noqa: E402
@@ -48,6 +48,7 @@ def _isolation(monkeypatch):
     monkeypatch.setattr(settings, "RATE_LIMIT_PER_MINUTE", 0)
     monkeypatch.setattr(cidadania_service, "_cache_data", None)
     monkeypatch.setattr(cidadania_service, "_cache_timestamp", 0.0)
+    party_evolution_service.limpar_cache()
     main_module._rate_limiter._hits.clear()
     yield
     main_module._rate_limiter._hits.clear()

@@ -188,3 +188,18 @@ def test_resposta_grande_sai_comprimida_e_a_pequena_nao(plain_client):
     assert "content-encoding" not in pequena.headers
     sem_pedir = plain_client.get("/api/v1/openapi.json", headers={"Accept-Encoding": "identity"})
     assert "content-encoding" not in sem_pedir.headers
+
+
+def test_aquecimento_de_cache_nao_derruba_o_boot_quando_o_banco_falha(caplog):
+    with (
+        patch.object(main_module, "calculate_party_ippm_evolution", side_effect=RuntimeError("db down")),
+        caplog.at_level(logging.WARNING, logger="uvicorn"),
+    ):
+        main_module.aquecer_caches()  # não pode levantar
+    assert any("Aquecimento de cache falhou" in r.getMessage() for r in caplog.records)
+
+
+def test_aquecimento_chama_a_evolucao_do_periodo_padrao():
+    with patch.object(main_module, "calculate_party_ippm_evolution") as calcular:
+        main_module.aquecer_caches()
+    calcular.assert_called_once()

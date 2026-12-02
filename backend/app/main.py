@@ -2,12 +2,14 @@ import logging
 import time
 from collections import defaultdict, deque
 from contextlib import asynccontextmanager
-from threading import Lock
+from threading import Lock, Thread
 
 from app.api.v1.router import api_router
 from app.core.config import settings
+from app.core.database import SessionLocal
 from app.core.errors import ErroDeDominio
 from app.core.migrations import upgrade_schema
+from app.services.party_evolution_service import calculate_party_ippm_evolution
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.gzip import GZipMiddleware
@@ -38,9 +40,20 @@ def startup_db_migrations() -> None:
         logger.error("DB auto-migration failed: %s", e)
 
 
+def aquecer_caches() -> None:
+    """Calcula a evolução do IPPM do período padrão (~6 s), para o primeiro visitante do painel não pagar por ela."""
+    try:
+        with SessionLocal() as db:
+            calculate_party_ippm_evolution(db)
+    except Exception as e:
+        logger.warning("Aquecimento de cache falhou: %s", e)
+
+
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     startup_db_migrations()
+    if settings.is_production:
+        Thread(target=aquecer_caches, name="aquecer-caches", daemon=True).start()
     yield
 
 
