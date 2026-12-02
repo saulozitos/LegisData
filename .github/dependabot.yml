@@ -61,6 +61,10 @@ updates:
     schedule:
       interval: "weekly"
     open-pull-requests-limit: 1
+    ignore:
+      # Majors ímpares do Node nunca entram em LTS (vida curta); a imagem acompanha só as majors pares
+      - dependency-name: "node"
+        versions: ["23.x", "25.x", "27.x", "29.x"]
 
   - package-ecosystem: "docker"
     directory: "/"

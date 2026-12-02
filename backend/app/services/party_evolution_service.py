@@ -4,11 +4,10 @@ Usa as mesmas regras do ranking de um ano (party_productivity_service): pontos d
 ano ÷ cadeiras-dia do partido no mesmo ano. Anos sem cadeiras registradas ficam sem valor (nada é inventado).
 """
 
-import threading
-import time
 from datetime import date
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional
 
+from app.core.ttl_cache import CacheTTL
 from app.services.party_productivity_service import STATUS_APROVADOS
 from sqlalchemy import bindparam, text
 from sqlalchemy.orm import Session
@@ -17,13 +16,8 @@ PRIMEIRO_ANO_COM_CADEIRAS = 2003  # a Câmara só publica posse, licença e troc
 MAX_ANOS = 40
 CARGOS_POR_CASA = {"CAMARA": ["DEPUTADO_FEDERAL"], "SENADO": ["SENADOR"]}
 
-# A série só muda quando o ETL carrega dados (uma vez por dia), mas custa ~6 s: a leitura de `leg.vw_autoria_pontuada`
-# cruza ~700 mil autorias. O resultado fica em memória por período e casa; a primeira leitura depois do vencimento
-# recalcula e as concorrentes esperam por ela em vez de repetir a consulta.
-CACHE_TTL_SEGUNDOS = 1800.0
-CACHE_MAX_ENTRADAS = 32
-_cache: Dict[Tuple[int, int, str], Tuple[float, Dict[str, Any]]] = {}
-_cache_lock = threading.Lock()
+# A série custa ~6 s (lê `leg.vw_autoria_pontuada`, ~700 mil autorias) e só muda quando o ETL carrega dados.
+_cache = CacheTTL()
 
 _CADEIRAS_SQL = text(
     """
@@ -86,11 +80,6 @@ _PRODUCAO_SQL = text(
 ).bindparams(bindparam("aprovados", expanding=True))
 
 
-def limpar_cache() -> None:
-    with _cache_lock:
-        _cache.clear()
-
-
 def calculate_party_ippm_evolution(
     db: Session,
     ano_inicio: Optional[int] = None,
@@ -106,18 +95,7 @@ def calculate_party_ippm_evolution(
     casa_limpa = (casa or "ALL").upper().strip()
     chave = (inicio, fim, casa_limpa if casa_limpa in CARGOS_POR_CASA else "ALL")
 
-    guardado = _cache.get(chave)
-    if guardado and time.monotonic() - guardado[0] < CACHE_TTL_SEGUNDOS:
-        return guardado[1]
-    with _cache_lock:
-        guardado = _cache.get(chave)  # outra requisição pode ter recalculado enquanto esta esperava a trava
-        if guardado and time.monotonic() - guardado[0] < CACHE_TTL_SEGUNDOS:
-            return guardado[1]
-        resultado = _calcular(db, inicio, fim, casa_limpa)
-        if len(_cache) >= CACHE_MAX_ENTRADAS:
-            _cache.pop(min(_cache, key=lambda k: _cache[k][0]))
-        _cache[chave] = (time.monotonic(), resultado)
-        return resultado
+    return _cache.obter(chave, lambda: _calcular(db, inicio, fim, casa_limpa))
 
 
 def _calcular(db: Session, inicio: int, fim: int, casa_limpa: str) -> Dict[str, Any]:
