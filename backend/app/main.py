@@ -9,6 +9,7 @@ from app.core.config import settings
 from app.core.database import SessionLocal
 from app.core.errors import ErroDeDominio
 from app.core.migrations import upgrade_schema
+from app.services.explorer_service import proposicoes_com_votacao
 from app.services.party_evolution_service import calculate_party_ippm_evolution
 from app.services.party_productivity_service import calculate_party_ippm_ranking
 from fastapi import FastAPI, Request
@@ -41,15 +42,28 @@ def startup_db_migrations() -> None:
         logger.error("DB auto-migration failed: %s", e)
 
 
+TENTATIVAS_DE_AQUECIMENTO = 3
+PAUSA_ENTRE_TENTATIVAS_EM_SEGUNDOS = 5.0
+
+
 def aquecer_caches() -> None:
-    """Calcula o ranking e a evolução do IPPM do período padrão (6 a 10 s cada), para o primeiro visitante do painel
-    não pagar por eles. Cada worker da API tem o seu cache, então cada um aquece o seu."""
-    for calcular in (calculate_party_ippm_ranking, calculate_party_ippm_evolution):
-        try:
-            with SessionLocal() as db:
-                calcular(db)
-        except Exception as e:
-            logger.warning("Aquecimento de cache falhou: %s", e)
+    """Calcula o ranking e a evolução do IPPM e a primeira página de proposições do período padrão (3 a 10 s cada), para
+    o primeiro visitante do painel não pagar por eles. Cada worker da API tem o seu cache, então cada um aquece o seu;
+    como os workers sobem juntos e disputam o banco, cada cálculo tenta de novo se falhar."""
+    for nome, calcular in (
+        ("ranking do IPPM", calculate_party_ippm_ranking),
+        ("evolução do IPPM", calculate_party_ippm_evolution),
+        ("proposições", lambda db: proposicoes_com_votacao(db, 500, 0)),
+    ):
+        for tentativa in range(1, TENTATIVAS_DE_AQUECIMENTO + 1):
+            try:
+                with SessionLocal() as db:
+                    calcular(db)
+                logger.info("Cache aquecido: %s.", nome)
+                break
+            except Exception as e:
+                logger.warning("Aquecimento de cache (%s) falhou na tentativa %d: %s", nome, tentativa, e)
+                time.sleep(PAUSA_ENTRE_TENTATIVAS_EM_SEGUNDOS)
 
 
 @asynccontextmanager

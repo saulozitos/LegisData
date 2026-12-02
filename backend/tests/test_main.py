@@ -190,21 +190,28 @@ def test_resposta_grande_sai_comprimida_e_a_pequena_nao(plain_client):
     assert "content-encoding" not in sem_pedir.headers
 
 
-def test_aquecimento_de_cache_nao_derruba_o_boot_quando_o_banco_falha(caplog):
+def test_aquecimento_tenta_de_novo_e_nao_derruba_o_boot_quando_o_banco_falha(caplog):
     with (
         patch.object(main_module, "calculate_party_ippm_evolution", side_effect=RuntimeError("db down")),
         patch.object(main_module, "calculate_party_ippm_ranking", side_effect=RuntimeError("db down")),
+        patch.object(main_module, "proposicoes_com_votacao", side_effect=RuntimeError("db down")),
+        patch.object(main_module.time, "sleep") as dormir,
         caplog.at_level(logging.WARNING, logger="uvicorn"),
     ):
         main_module.aquecer_caches()  # não pode levantar
-    assert any("Aquecimento de cache falhou" in r.getMessage() for r in caplog.records)
+    avisos = [r for r in caplog.records if "Aquecimento de cache" in r.getMessage()]
+    assert len(avisos) == 3 * main_module.TENTATIVAS_DE_AQUECIMENTO
+    assert dormir.call_count == 3 * main_module.TENTATIVAS_DE_AQUECIMENTO
 
 
-def test_aquecimento_chama_a_evolucao_do_periodo_padrao():
+def test_aquecimento_para_de_tentar_depois_do_primeiro_sucesso():
     with (
         patch.object(main_module, "calculate_party_ippm_evolution") as evolucao,
-        patch.object(main_module, "calculate_party_ippm_ranking") as ranking,
+        patch.object(main_module, "calculate_party_ippm_ranking", side_effect=[RuntimeError("x"), None]) as ranking,
+        patch.object(main_module, "proposicoes_com_votacao") as proposicoes,
+        patch.object(main_module.time, "sleep"),
     ):
         main_module.aquecer_caches()
+    assert ranking.call_count == 2
     evolucao.assert_called_once()
-    ranking.assert_called_once()
+    proposicoes.assert_called_once()
